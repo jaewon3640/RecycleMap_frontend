@@ -1,6 +1,19 @@
 import { useState, useEffect } from 'react';
-import { ChevronDown, ChevronUp, AlertTriangle, Calendar, Flag } from 'lucide-react';
+import { ChevronDown, ChevronUp, AlertTriangle, Calendar, Flag, Droplets } from 'lucide-react';
 import api from '../api';
+
+// 백엔드 Category enum → 화면 표시용 한글 라벨
+const CATEGORY_LABELS: Record<string, string> = {
+  PLASTIC: '플라스틱',
+  PAPER: '종이',
+  STEEL: '캔/고철',
+  GLASS: '유리',
+  WRAP: '비닐',
+  STYROFOAM: '스티로폼',
+  FOOD: '음식물',
+  GENERAL: '일반쓰레기',
+  ETC: '기타',
+};
 
 // Props 타입 정의 (any 대신 인터페이스 권장)
 interface ItemCardProps {
@@ -10,6 +23,7 @@ interface ItemCardProps {
     category: string;
     method?: string;
     disposal_method?: string;
+    treatment?: string;
     caution?: string;
   };
   regionId: number;
@@ -69,8 +83,8 @@ export function ItemCard({ item, regionId, onFeedback }: ItemCardProps) {
         className="w-full px-6 py-5 flex items-center justify-between hover:bg-gray-50/50"
       >
         <div className="flex items-center gap-3">
-          <div className="bg-blue-50 text-blue-600 px-3 py-1 rounded-lg text-sm font-semibold">
-            {item.category}
+          <div className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-lg text-sm font-semibold">
+            {CATEGORY_LABELS[item.category] ?? item.category}
           </div>
           <h3 className="text-lg font-bold text-gray-800">{item.itemName}</h3>
         </div>
@@ -113,6 +127,17 @@ export function ItemCard({ item, regionId, onFeedback }: ItemCardProps) {
               ))}
             </div>
           </div>
+
+          {/* 3-1. 전처리 방법 (배출 전 준비) */}
+          {item.treatment && (
+            <div className="bg-sky-50 border border-sky-100 rounded-xl p-4 mb-6 flex items-start gap-3">
+              <Droplets className="w-5 h-5 text-sky-600 mt-0.5 flex-shrink-0" />
+              <div>
+                <p className="text-sky-900 font-bold text-sm mb-1">배출 전 준비</p>
+                <p className="text-sky-800 text-sm leading-relaxed">{item.treatment}</p>
+              </div>
+            </div>
+          )}
 
           {/* 4. 주의사항 */}
           {item.caution && (

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Mail, Lock, Eye, EyeOff, Recycle, Leaf, ArrowRight, Sparkles } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, Recycle, Leaf, ArrowRight, Sparkles, AlertCircle } from 'lucide-react';
 import { Logo } from './Logo';
 import api from '../api';
 
@@ -105,7 +105,7 @@ export function Login({ onLoginSuccess, onGoToSignup }: LoginProps) {
 
         {/* 오른쪽 섹션 - 로그인 폼 */}
         <div className="flex items-center justify-center">
-          <div className="w-full max-md">
+          <div className="w-full max-w-md">
             <div className="bg-white/90 backdrop-blur-xl rounded-3xl shadow-2xl p-8 md:p-10 border border-white/20">
               <div className="text-center mb-8">
                 <div className="inline-flex items-center justify-center w-14 h-14 bg-gradient-to-br from-green-400 to-emerald-500 rounded-2xl mb-4 shadow-lg">
@@ -162,7 +162,8 @@ export function Login({ onLoginSuccess, onGoToSignup }: LoginProps) {
                 </div>
 
                 {error && (
-                  <div className="bg-red-50 border-2 border-red-200 rounded-xl p-4 transition-all">
+                  <div className="bg-red-50 border-2 border-red-200 rounded-xl p-4 flex items-start gap-2 transition-all">
+                    <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
                     <p className="text-sm text-red-700 font-semibold">{error}</p>
                   </div>
                 )}
@@ -189,7 +190,7 @@ export function Login({ onLoginSuccess, onGoToSignup }: LoginProps) {
                 <span>계정 만들기</span>
               </button>
             </div>
-            <p className="text-center text-gray-500 text-sm mt-8">© 2026 RecycleMap. 수원시 분리수거 가이드</p>
+            <p className="text-center text-gray-500 text-sm mt-8">© 2026 RecycleMap. 지역 기반 분리수거 가이드</p>
           </div>
         </div>
       </div>
