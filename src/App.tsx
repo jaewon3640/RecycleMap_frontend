@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import api from "./api";
+import { fetchRegions } from "./regions";
 import { Home } from "./components/Home";
 import { CategoryRules } from "./components/CategoryRules";
 import { SearchResults } from "./components/SearchResults";
@@ -39,10 +40,11 @@ export interface Region {
 
 export interface Category {
   id: string;
+  apiCategory: string; // 백엔드 Category enum 값 (id와 다를 수 있음: can→STEEL, vinyl→WRAP)
   name: string;
   icon: string;
   color: string;
-  description: string; 
+  description: string;
 }
 
 function getInitialView(): ViewType {
@@ -55,11 +57,12 @@ function getInitialView(): ViewType {
 
 function App() {
   const [currentView, setCurrentView] = useState<ViewType>(getInitialView);
+  // EC2 실제 PK 기준: 1=장안. (과거 dbId=1을 '팔달'로 라벨하던 버그 정정)
   const [selectedRegion, setSelectedRegion] = useState<Region>({
-    id: "suwon-paldal",
+    id: "region-1",
     dbId: 1,
     city: "수원시",
-    district: "팔달구",
+    district: "장안구",
   });
 
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
@@ -73,6 +76,18 @@ function App() {
   const [userEmail, setUserEmail] = useState<string>(
     localStorage.getItem('userEmail') || ""
   );
+
+  // 새로고침으로 로그인 유지 → region-select 를 거치지 않고 home 직행하는 경우,
+  // 백엔드 지역 목록으로 기본 선택을 보정한다(하드코딩 기본값 의존 제거).
+  useEffect(() => {
+    if (!localStorage.getItem('accessToken')) return;
+    fetchRegions()
+      .then((rs) => {
+        if (rs.length === 0) return;
+        setSelectedRegion((prev) => rs.find((r) => r.dbId === prev.dbId) ?? rs[0]);
+      })
+      .catch(() => {});
+  }, []);
 const handleLoginSuccess = (nickname: string, role: string) => {
   // 1. 이메일 상태 동기화
   const savedEmail = localStorage.getItem('userEmail') || "";

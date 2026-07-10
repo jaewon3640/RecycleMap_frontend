@@ -10,6 +10,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { Region, Category } from '../App';
+import { fetchRegions } from '../regions';
 import { mockCategories, mockPopularItems } from '../data/mockData';
 import { Logo } from './Logo';
 
@@ -36,6 +37,14 @@ export function Home({
 }: HomeProps) {
   const [searchInput, setSearchInput] = useState('');
   const [isAdmin, setIsAdmin] = useState(false); // ✅ 관리자 상태 관리
+  const [regions, setRegions] = useState<Region[]>([]); // 지역 목록(백엔드 로드)
+
+  // 지역 변경 드롭다운 목록을 백엔드(GET /api/regions)에서 로드 → 하드코딩 dbId 제거
+  useEffect(() => {
+    fetchRegions().then(setRegions).catch((err) => {
+      console.error('지역 목록 로드 실패:', err);
+    });
+  }, []);
 
   // ✅ 로컬 스토리지에서 권한 정보를 읽어와 관리자 여부 판단
   useEffect(() => {
@@ -56,12 +65,8 @@ export function Home({
     onSearch(item);
   };
 
-  const regions = [
-    { id: 'suwon-yeongtong', dbId: 1, city: '수원시', district: '영통구' },
-    { id: 'suwon-jangan', dbId: 2, city: '수원시', district: '장안구' },
-    { id: 'suwon-paldal', dbId: 3, city: '수원시', district: '팔달구' },
-    { id: 'suwon-gwonseon', dbId: 4, city: '수원시', district: '권선구' },
-  ];
+  // 아직 목록 로드 전이면 현재 선택된 지역만이라도 표시(빈 select 방지)
+  const displayRegions = regions.length > 0 ? regions : [selectedRegion];
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 via-white to-emerald-50 pb-10">
@@ -126,12 +131,12 @@ export function Home({
             <select
               value={selectedRegion.id}
               onChange={(e) => {
-                const region = regions.find(r => r.id === e.target.value);
+                const region = displayRegions.find(r => r.id === e.target.value);
                 if (region) onRegionChange(region);
               }}
               className="px-4 py-2 bg-emerald-50/50 border border-emerald-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-bold text-gray-700 cursor-pointer min-w-[200px]"
             >
-              {regions.map(region => (
+              {displayRegions.map(region => (
                 <option key={region.id} value={region.id}>
                   {region.city} {region.district}
                 </option>

@@ -3,6 +3,7 @@ import { Category, ItemDetail } from '../App';
 export const mockCategories: Category[] = [
   {
     id: 'plastic',
+    apiCategory: 'PLASTIC',
     name: '플라스틱',
     icon: '♻️',
     color: 'bg-blue-100',
@@ -10,6 +11,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'paper',
+    apiCategory: 'PAPER',
     name: '종이',
     icon: '📄',
     color: 'bg-yellow-100',
@@ -17,6 +19,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'can',
+    apiCategory: 'STEEL', // 백엔드 enum은 CAN이 아니라 STEEL
     name: '캔/고철',
     icon: '🥫',
     color: 'bg-gray-100',
@@ -24,6 +27,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'glass',
+    apiCategory: 'GLASS',
     name: '유리',
     icon: '🍾',
     color: 'bg-green-100',
@@ -31,6 +35,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'vinyl',
+    apiCategory: 'WRAP', // 백엔드 enum은 VINYL이 아니라 WRAP
     name: '비닐',
     icon: '🛍️',
     color: 'bg-purple-100',
@@ -38,6 +43,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'styrofoam',
+    apiCategory: 'STYROFOAM',
     name: '스티로폼',
     icon: '📦',
     color: 'bg-pink-100',
@@ -45,6 +51,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'food',
+    apiCategory: 'FOOD',
     name: '음식물',
     icon: '🍎',
     color: 'bg-orange-100',
@@ -52,6 +59,7 @@ export const mockCategories: Category[] = [
   },
   {
     id: 'general',
+    apiCategory: 'GENERAL',
     name: '일반쓰레기',
     icon: '🗑️',
     color: 'bg-red-100',

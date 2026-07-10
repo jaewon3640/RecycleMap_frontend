@@ -30,7 +30,9 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
         const response = await api.get('/api/trash-detail/all-trash', {
           params: {
             regionId: region.dbId,
-            category: category.id.toUpperCase() // Enum 대문자 규격 준수
+            // id.toUpperCase() 는 can→CAN, vinyl→VINYL 로 백엔드 enum(STEEL, WRAP)과 어긋나므로
+            // 매핑된 apiCategory 를 사용한다
+            category: category.apiCategory
           }
         });
         setItems(response.data);
@@ -42,7 +44,7 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
     };
 
     fetchTrashDetails();
-  }, [category.id, region.dbId]); // 의존성 배열에 dbId를 넣어 지역 변경 시에도 대응
+  }, [category.apiCategory, region.dbId]); // 의존성 배열에 dbId를 넣어 지역 변경 시에도 대응
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -112,7 +114,7 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
                   item={{
                     ...item, // ⭐ item.id를 포함한 전체 데이터를 ItemCard로 전달
                     name: item.itemName,
-                    category: category.id.toUpperCase() 
+                    category: category.apiCategory
                   }}
                   // ⭐ 핵심: ItemCard가 보내준 id와 현재 item의 itemName을 상위(App)로 전달
                   onFeedback={(id: number) => onFeedback(id, item.itemName)}
