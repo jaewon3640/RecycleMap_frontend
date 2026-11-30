@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Mail, Lock, Eye, EyeOff, Recycle, Leaf, ArrowRight, Sparkles, AlertCircle } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, Recycle, Leaf, ArrowRight, AlertCircle } from 'lucide-react';
 import { Logo } from './Logo';
 import api from '../api';
 
@@ -55,143 +55,133 @@ export function Login({ onLoginSuccess, onGoToSignup }: LoginProps) {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 relative overflow-hidden">
-      <div className="absolute top-0 right-0 w-96 h-96 bg-green-200/30 rounded-full blur-3xl"></div>
-      <div className="absolute bottom-0 left-0 w-96 h-96 bg-emerald-200/30 rounded-full blur-3xl"></div>
-      
-      <div className="relative min-h-screen grid md:grid-cols-2 gap-8 p-4 md:p-8">
-        {/* 왼쪽 섹션 - 브랜드 소개 */}
-        <div className="hidden md:flex flex-col justify-center px-8 lg:px-16">
-          <div className="space-y-8">
-            <div className="space-y-6">
-              <div className="inline-flex items-center gap-3 bg-white/60 backdrop-blur-sm px-6 py-3 rounded-2xl shadow-lg">
-                <Logo className="w-12 h-12" />
-                <div>
-                  <h1 className="text-2xl text-green-800 font-bold">RecycleMap</h1>
-                  <p className="text-sm text-green-600">분리수거 가이드</p>
-                </div>
-              </div>
-              
-              <div className="space-y-4">
-                <h2 className="text-4xl lg:text-5xl text-green-900 leading-tight font-bold">
-                  지구를 위한<br />
-                  <span className="text-green-600">작은 실천</span>
-                </h2>
-                <p className="text-lg text-green-700 leading-relaxed">
-                  우리 지역의 분리수거 규칙을 쉽고 정확하게.<br />
-                  올바른 분리수거로 환경을 지켜요 🌱
-                </p>
-              </div>
-            </div>
+    <div className="min-h-screen bg-stone-50 flex">
+      {/* 왼쪽 섹션 - 브랜드 패널 (deep forest) */}
+      <div className="hidden lg:flex w-[45%] bg-emerald-950 relative overflow-hidden flex-col justify-between p-12 xl:p-16">
+        {/* 은은한 배경 장식 */}
+        <div className="absolute -top-32 -right-32 w-96 h-96 rounded-full border-[40px] border-emerald-900/40"></div>
+        <div className="absolute -bottom-40 -left-24 w-[28rem] h-[28rem] rounded-full border-[60px] border-emerald-900/30"></div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-5 shadow-lg hover:shadow-xl transition-shadow">
-                <div className="w-12 h-12 bg-gradient-to-br from-green-400 to-emerald-500 rounded-xl flex items-center justify-center mb-3">
-                  <Recycle className="w-6 h-6 text-white" />
-                </div>
-                <h3 className="text-green-900 font-semibold mb-1">정확한 정보</h3>
-                <p className="text-sm text-green-600">지역별 맞춤 규칙</p>
-              </div>
-              <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-5 shadow-lg hover:shadow-xl transition-shadow">
-                <div className="w-12 h-12 bg-gradient-to-br from-emerald-400 to-teal-500 rounded-xl flex items-center justify-center mb-3">
-                  <Leaf className="w-6 h-6 text-white" />
-                </div>
-                <h3 className="text-green-900 font-semibold mb-1">환경 보호</h3>
-                <p className="text-sm text-green-600">지속 가능한 미래</p>
-              </div>
+        <div className="relative flex items-center gap-3">
+          <div className="w-11 h-11 bg-emerald-400/10 border border-emerald-400/30 rounded-xl flex items-center justify-center">
+            <Logo className="w-7 h-7" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-white tracking-tight">RecycleMap</h1>
+            <p className="text-[11px] text-emerald-400 font-medium tracking-[0.2em] uppercase">Recycling Guide</p>
+          </div>
+        </div>
+
+        <div className="relative space-y-6">
+          <h2 className="text-4xl xl:text-5xl font-bold text-white leading-[1.15] tracking-tight">
+            버리기 전에,
+            <br />
+            <span className="text-emerald-400">한 번만 확인하세요.</span>
+          </h2>
+          <p className="text-emerald-100/70 text-lg leading-relaxed">
+            지역마다 다른 분리수거 규칙을
+            <br />
+            내가 사는 동네 기준으로 정확하게 알려드려요.
+          </p>
+
+          <div className="flex gap-3 pt-2">
+            <div className="flex items-center gap-2.5 bg-emerald-900/60 border border-emerald-800 rounded-full px-4 py-2">
+              <Recycle className="w-4 h-4 text-emerald-400" />
+              <span className="text-sm text-emerald-100 font-medium">지역별 맞춤 규칙</span>
+            </div>
+            <div className="flex items-center gap-2.5 bg-emerald-900/60 border border-emerald-800 rounded-full px-4 py-2">
+              <Leaf className="w-4 h-4 text-emerald-400" />
+              <span className="text-sm text-emerald-100 font-medium">배출 요일 안내</span>
             </div>
           </div>
         </div>
 
-        {/* 오른쪽 섹션 - 로그인 폼 */}
-        <div className="flex items-center justify-center">
-          <div className="w-full max-w-md">
-            <div className="bg-white/90 backdrop-blur-xl rounded-3xl shadow-2xl p-8 md:p-10 border border-white/20">
-              <div className="text-center mb-8">
-                <div className="inline-flex items-center justify-center w-14 h-14 bg-gradient-to-br from-green-400 to-emerald-500 rounded-2xl mb-4 shadow-lg">
-                  <Sparkles className="w-7 h-7 text-white" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-900 mb-2">환영합니다!</h2>
-                <p className="text-gray-600">RecycleMap에 로그인하세요</p>
-              </div>
+        <p className="relative text-emerald-100/40 text-xs">© 2026 RecycleMap. 지역 기반 분리수거 가이드</p>
+      </div>
 
-              <form onSubmit={handleSubmit} className="space-y-5">
-                <div>
-                  <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2 ml-1">이메일</label>
-                  <div className="relative group">
-                    <div className="absolute inset-0 bg-gradient-to-r from-green-400 to-emerald-400 rounded-xl opacity-0 group-hover:opacity-100 blur transition-opacity"></div>
-                    <div className="relative">
-                      <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-green-600" />
-                      <input
-                        id="email"
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="example@email.com"
-                        className="w-full pl-12 pr-4 py-4 bg-white border-2 border-gray-200 rounded-xl focus:outline-none focus:border-green-500 text-gray-900 transition-colors"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2 ml-1">비밀번호</label>
-                  <div className="relative group">
-                    <div className="absolute inset-0 bg-gradient-to-r from-green-400 to-emerald-400 rounded-xl opacity-0 group-hover:opacity-100 blur transition-opacity"></div>
-                    <div className="relative">
-                      <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-green-600" />
-                      <input
-                        id="password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="비밀번호를 입력하세요"
-                        className="w-full pl-12 pr-12 py-4 bg-white border-2 border-gray-200 rounded-xl focus:outline-none focus:border-green-500 text-gray-900 transition-colors"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-green-600 transition-colors"
-                      >
-                        {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {error && (
-                  <div className="bg-red-50 border-2 border-red-200 rounded-xl p-4 flex items-start gap-2 transition-all">
-                    <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
-                    <p className="text-sm text-red-700 font-semibold">{error}</p>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-bold rounded-xl transition-all shadow-lg hover:shadow-xl flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <span>{isLoading ? '로그인 중...' : '로그인'}</span>
-                  {!isLoading && <ArrowRight className="w-5 h-5" />}
-                </button>
-              </form>
-
-              <div className="relative my-8">
-                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-gray-200"></div></div>
-                <div className="relative flex justify-center text-sm"><span className="px-4 bg-white text-gray-500 font-medium">또는</span></div>
-              </div>
-
-              <button
-                onClick={onGoToSignup}
-                className="w-full py-4 bg-white hover:bg-gray-50 text-green-700 font-bold border-2 border-green-200 hover:border-green-300 rounded-xl transition-all shadow-sm hover:shadow-md flex items-center justify-center gap-2"
-              >
-                <span>계정 만들기</span>
-              </button>
+      {/* 오른쪽 섹션 - 로그인 폼 */}
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="w-full max-w-md">
+          {/* 모바일에서만 보이는 로고 */}
+          <div className="lg:hidden flex items-center gap-3 mb-10">
+            <Logo className="w-10 h-10" />
+            <div>
+              <h1 className="text-lg font-bold text-stone-900 tracking-tight">RecycleMap</h1>
+              <p className="text-[11px] text-emerald-600 font-medium tracking-[0.2em] uppercase">Recycling Guide</p>
             </div>
-            <p className="text-center text-gray-500 text-sm mt-8">© 2026 RecycleMap. 지역 기반 분리수거 가이드</p>
           </div>
+
+          <div className="mb-10">
+            <h2 className="text-3xl font-bold text-stone-900 tracking-tight mb-2">다시 만나서 반가워요</h2>
+            <p className="text-stone-500">계정에 로그인하고 우리 동네 규칙을 확인하세요.</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div>
+              <label htmlFor="email" className="block text-sm font-semibold text-stone-700 mb-2">이메일</label>
+              <div className="relative">
+                <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
+                <input
+                  id="email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="example@email.com"
+                  className="w-full pl-12 pr-4 py-3.5 bg-white border border-stone-200 rounded-xl focus:outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-600/10 text-stone-900 placeholder:text-stone-400 transition-all"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="password" className="block text-sm font-semibold text-stone-700 mb-2">비밀번호</label>
+              <div className="relative">
+                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-stone-400" />
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="비밀번호를 입력하세요"
+                  className="w-full pl-12 pr-12 py-3.5 bg-white border border-stone-200 rounded-xl focus:outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-600/10 text-stone-900 placeholder:text-stone-400 transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-400 hover:text-emerald-700 transition-colors"
+                >
+                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+                <p className="text-sm text-red-700 font-medium">{error}</p>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-4 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:pointer-events-none"
+            >
+              <span>{isLoading ? '로그인 중...' : '로그인'}</span>
+              {!isLoading && <ArrowRight className="w-5 h-5" />}
+            </button>
+          </form>
+
+          <p className="text-center text-stone-500 text-sm mt-8">
+            아직 계정이 없나요?{' '}
+            <button
+              onClick={onGoToSignup}
+              className="text-emerald-700 font-bold hover:text-emerald-800 hover:underline underline-offset-4 transition-colors"
+            >
+              계정 만들기
+            </button>
+          </p>
         </div>
       </div>
     </div>

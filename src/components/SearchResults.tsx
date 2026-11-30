@@ -15,25 +15,25 @@ export function SearchResults({ region, query, onBack, onFeedback }: SearchResul
   const results = searchItems(query);
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-stone-50">
       {/* Header */}
-      <div className="bg-white shadow-sm sticky top-0 z-10">
+      <div className="bg-white sticky top-0 z-10 border-b border-stone-200/80">
         <div className="max-w-4xl mx-auto px-4 py-4">
           <button
             onClick={onBack}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4"
+            className="flex items-center gap-1.5 text-stone-500 hover:text-emerald-800 font-medium mb-4 transition-colors text-sm"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
             <span>돌아가기</span>
           </button>
-          
-          <div className="flex items-center gap-3">
-            <div className="bg-green-100 p-3 rounded-xl">
-              <Search className="w-6 h-6 text-green-600" />
+
+          <div className="flex items-center gap-4">
+            <div className="bg-emerald-50 w-14 h-14 rounded-2xl flex items-center justify-center">
+              <Search className="w-6 h-6 text-emerald-700" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-gray-900">검색 결과</h1>
-              <p className="text-gray-500 text-sm">"{query}"에 대한 결과 {results.length}건</p>
+              <h1 className="text-2xl font-bold text-stone-900 tracking-tight">검색 결과</h1>
+              <p className="text-stone-500 text-sm mt-0.5">"{query}"에 대한 결과 {results.length}건</p>
             </div>
           </div>
         </div>
@@ -42,9 +42,9 @@ export function SearchResults({ region, query, onBack, onFeedback }: SearchResul
       {/* Content */}
       <div className="max-w-4xl mx-auto px-4 py-8">
         {/* Region Info */}
-        <div className="bg-gray-100 rounded-xl px-4 py-3 mb-6">
-          <p className="text-sm text-gray-600">
-            현재 지역: <span className="text-gray-900 font-medium">{region.city} {region.district}</span>
+        <div className="bg-white border border-stone-200/80 rounded-xl px-4 py-3 mb-6">
+          <p className="text-sm text-stone-500">
+            현재 지역 · <span className="text-stone-900 font-semibold">{region.city} {region.district}</span>
           </p>
         </div>
 
@@ -66,17 +66,17 @@ export function SearchResults({ region, query, onBack, onFeedback }: SearchResul
             ))}
           </div>
         ) : (
-          <div className="bg-white rounded-xl p-12 text-center border border-gray-100 shadow-sm">
-            <div className="bg-gray-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Search className="w-8 h-8 text-gray-400" />
+          <div className="bg-white rounded-2xl p-12 text-center border border-stone-200/80">
+            <div className="bg-stone-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+              <Search className="w-7 h-7 text-stone-400" />
             </div>
-            <h3 className="text-gray-900 font-bold mb-2">검색 결과가 없습니다</h3>
-            <p className="text-gray-500 mb-6 text-sm">
+            <h3 className="text-stone-900 font-bold mb-2">검색 결과가 없습니다</h3>
+            <p className="text-stone-500 mb-6 text-sm">
               "{query}"에 대한 정보를 찾을 수 없습니다
             </p>
             <button
               onClick={onBack}
-              className="px-6 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium"
+              className="px-6 py-2.5 bg-emerald-700 text-white rounded-xl hover:bg-emerald-800 transition-colors font-bold text-sm"
             >
               홈으로 돌아가기
             </button>
@@ -85,12 +85,12 @@ export function SearchResults({ region, query, onBack, onFeedback }: SearchResul
 
         {/* Help Box */}
         {results.length === 0 && (
-          <div className="mt-6 bg-blue-50 border border-blue-100 rounded-xl p-4">
-            <p className="text-sm text-blue-900 mb-2 font-bold">💡 검색 팁</p>
-            <ul className="text-sm text-blue-800 space-y-1 opacity-90">
-              <li>• 정확한 품목명으로 검색해보세요 (예: 페트병, 스티로폼)</li>
-              <li>• 비슷한 단어로 검색해보세요 (예: 플라스틱컵 → 테이크아웃컵)</li>
-              <li>• 카테고리 메뉴에서 직접 찾아보세요</li>
+          <div className="mt-4 bg-emerald-950 rounded-2xl p-5">
+            <p className="text-sm text-white mb-2.5 font-bold">검색 팁</p>
+            <ul className="text-sm text-emerald-100/80 space-y-1.5">
+              <li>· 정확한 품목명으로 검색해보세요 (예: 페트병, 스티로폼)</li>
+              <li>· 비슷한 단어로 검색해보세요 (예: 플라스틱컵 → 테이크아웃컵)</li>
+              <li>· 카테고리 메뉴에서 직접 찾아보세요</li>
             </ul>
           </div>
         )}

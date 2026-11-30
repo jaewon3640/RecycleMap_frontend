@@ -47,25 +47,25 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
   }, [category.apiCategory, region.dbId]); // 의존성 배열에 dbId를 넣어 지역 변경 시에도 대응
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-stone-50">
       {/* --- 상단 헤더 영역 --- */}
-      <div className="bg-white shadow-sm sticky top-0 z-10">
+      <div className="bg-white sticky top-0 z-10 border-b border-stone-200/80">
         <div className="max-w-4xl mx-auto px-4 py-4">
           <button
             onClick={onBack}
-            className="flex items-center gap-2 text-green-600 hover:text-green-700 font-medium mb-4 transition-colors"
+            className="flex items-center gap-1.5 text-stone-500 hover:text-emerald-800 font-medium mb-4 transition-colors text-sm"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
             <span>돌아가기</span>
           </button>
-          
+
           <div className="flex items-center gap-4">
-            <div className={`inline-flex items-center justify-center w-16 h-16 rounded-2xl ${category.color}`}>
+            <div className={`inline-flex items-center justify-center w-14 h-14 rounded-2xl ${category.color}`}>
               <span className="text-3xl">{category.icon}</span>
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-gray-900">{category.name}</h1>
-              <p className="text-gray-500">{region.city} {region.district}</p>
+              <h1 className="text-2xl font-bold text-stone-900 tracking-tight">{category.name}</h1>
+              <p className="text-stone-500 text-sm mt-0.5">{region.city} {region.district} 기준</p>
             </div>
           </div>
         </div>
@@ -73,19 +73,19 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
 
       {/* --- 본문 콘텐츠 영역 --- */}
       <div className="max-w-4xl mx-auto px-4 py-8">
-        
+
         {/* 공통 주의사항 안내 섹션 */}
-        <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 mb-6">
+        <div className="bg-emerald-950 rounded-2xl p-5 mb-8">
           <div className="flex gap-3">
-            <AlertCircle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+            <AlertCircle className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold text-blue-900 mb-1">
+              <p className="font-bold text-white mb-2">
                 {category.name} 배출 시 공통 주의사항
               </p>
-              <ul className="text-sm text-blue-800 space-y-1 opacity-90">
-                <li>• 이물질(음식물 등)을 깨끗이 비우고 헹궈서 배출하세요.</li>
-                <li>• 라벨, 스티커 등 다른 재질은 반드시 제거해 주세요.</li>
-                <li>• {region.district}의 정해진 배출 시간과 장소를 지켜주세요.</li>
+              <ul className="text-sm text-emerald-100/80 space-y-1.5">
+                <li>· 이물질(음식물 등)을 깨끗이 비우고 헹궈서 배출하세요.</li>
+                <li>· 라벨, 스티커 등 다른 재질은 반드시 제거해 주세요.</li>
+                <li>· {region.district}의 정해진 배출 시간과 장소를 지켜주세요.</li>
               </ul>
             </div>
           </div>
@@ -93,24 +93,24 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
 
         {/* 품목 리스트 섹션 */}
         <div>
-          <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-            주요 품목 
-            <span className="text-sm font-normal text-gray-500 bg-gray-200 px-2 py-0.5 rounded-full">
+          <h2 className="text-lg font-bold text-stone-900 tracking-tight mb-4 flex items-center gap-2">
+            주요 품목
+            <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2.5 py-1 rounded-full">
               {items.length}
             </span>
           </h2>
-          
+
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-20">
-              <Loader2 className="w-10 h-10 animate-spin text-green-500 mb-4" />
-              <p className="text-gray-500">배출 정보를 불러오는 중입니다...</p>
+              <Loader2 className="w-9 h-9 animate-spin text-emerald-600 mb-4" />
+              <p className="text-stone-500 text-sm">배출 정보를 불러오는 중입니다...</p>
             </div>
           ) : items.length > 0 ? (
-            <div className="grid gap-4">
+            <div className="grid gap-3">
               {items.map((item) => (
                 <ItemCard
                   key={item.id}
-                  regionId={region.dbId} 
+                  regionId={region.dbId}
                   item={{
                     ...item, // ⭐ item.id를 포함한 전체 데이터를 ItemCard로 전달
                     name: item.itemName,
@@ -122,8 +122,8 @@ export function CategoryRules({ region, category, onBack, onFeedback }: Category
               ))}
             </div>
           ) : (
-            <div className="bg-white rounded-2xl p-12 text-center border-2 border-dashed border-gray-200">
-              <p className="text-gray-500">이 지역의 {category.name} 상세 정보가 아직 없습니다.</p>
+            <div className="bg-white rounded-2xl p-12 text-center border border-dashed border-stone-300">
+              <p className="text-stone-500">이 지역의 {category.name} 상세 정보가 아직 없습니다.</p>
             </div>
           )}
         </div>

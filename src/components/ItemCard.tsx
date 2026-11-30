@@ -76,53 +76,59 @@ export function ItemCard({ item, regionId, onFeedback }: ItemCardProps) {
   }, [isExpanded, regionId, item.category]);
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-4 transition-all hover:shadow-md">
+    <div className={`bg-white rounded-2xl border overflow-hidden transition-all ${isExpanded ? 'border-emerald-600 shadow-[0_4px_20px_-4px_rgba(5,150,105,0.15)]' : 'border-stone-200/80 hover:border-emerald-600/50'}`}>
       {/* 1. 헤더 영역 (클릭 시 확장) */}
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full px-6 py-5 flex items-center justify-between hover:bg-gray-50/50"
+        className="w-full px-5 py-4 flex items-center justify-between hover:bg-stone-50/50 transition-colors"
       >
         <div className="flex items-center gap-3">
-          <div className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-lg text-sm font-semibold">
+          <div className="bg-emerald-50 text-emerald-800 px-2.5 py-1 rounded-md text-xs font-bold">
             {CATEGORY_LABELS[item.category] ?? item.category}
           </div>
-          <h3 className="text-lg font-bold text-gray-800">{item.itemName}</h3>
+          <h3 className="font-bold text-stone-900">{item.itemName}</h3>
         </div>
-        {isExpanded ? <ChevronUp className="text-gray-400" /> : <ChevronDown className="text-gray-400" />}
+        {isExpanded
+          ? <ChevronUp className="w-5 h-5 text-emerald-700" />
+          : <ChevronDown className="w-5 h-5 text-stone-300" />}
       </button>
 
       {isExpanded && (
-        <div className="px-6 pb-6 animate-in fade-in slide-in-from-top-2 duration-300">
-          
+        <div className="px-5 pb-5 animate-in fade-in slide-in-from-top-2 duration-300">
+
           {/* 2. 배출 일정 섹션 */}
-          <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-4 mb-6 flex items-start gap-3">
-            <Calendar className="w-5 h-5 text-emerald-600 mt-0.5" />
+          <div className="bg-emerald-950 rounded-xl p-4 mb-5 flex items-start gap-3">
+            <Calendar className="w-5 h-5 text-emerald-400 mt-0.5 flex-shrink-0" />
             <div>
-              <p className="text-emerald-900 font-bold text-sm mb-1">배출 일정</p>
+              <p className="text-emerald-400 font-bold text-xs tracking-wide uppercase mb-1">배출 일정</p>
               {loading ? (
-                <p className="text-emerald-700 text-sm animate-pulse">일정을 불러오는 중...</p>
+                <p className="text-emerald-100/70 text-sm animate-pulse">일정을 불러오는 중...</p>
               ) : schedule ? (
-                <p className="text-emerald-800 text-sm leading-relaxed">
-                  <span className="font-semibold">{schedule.regionName}</span> 지역은 <br/>
-                  <span className="font-bold text-emerald-600">[{schedule.dayOfWeek}]</span>에 배출합니다.
+                <p className="text-white text-sm leading-relaxed">
+                  <span className="font-semibold">{schedule.regionName}</span> 지역은{' '}
+                  <span className="font-bold text-emerald-300">{schedule.dayOfWeek}</span>에 배출합니다.
                 </p>
               ) : (
-                <p className="text-emerald-700 text-sm italic">등록된 배출 일정 정보가 없습니다.</p>
+                <p className="text-emerald-100/60 text-sm">등록된 배출 일정 정보가 없습니다.</p>
               )}
             </div>
           </div>
 
           {/* 3. 배출 방법 */}
-          <div className="mb-6">
-            <h4 className="text-gray-900 font-bold mb-4 text-sm">배출 방법</h4>
-            <div className="space-y-3">
+          <div className="mb-5">
+            <h4 className="text-stone-400 font-bold mb-3 text-xs tracking-wide uppercase">배출 방법</h4>
+            <div className="space-y-0">
               {/* API 응답 필드명이 method 혹은 disposal_method인 경우 모두 대응 */}
-              {splitData(item.disposal_method || item.method).map((step, idx) => (
-                <div key={idx} className="flex items-start gap-3">
-                  <span className="flex-shrink-0 w-5 h-5 bg-emerald-500 text-white rounded-full flex items-center justify-center text-[10px] font-bold mt-1">
-                    {idx + 1}
-                  </span>
-                  <p className="text-gray-700 text-sm leading-relaxed">{step}</p>
+              {splitData(item.disposal_method || item.method).map((step, idx, arr) => (
+                <div key={idx} className="flex gap-3">
+                  {/* 단계 번호 + 연결선 (타임라인) */}
+                  <div className="flex flex-col items-center">
+                    <span className="flex-shrink-0 w-6 h-6 bg-white border-2 border-emerald-600 text-emerald-700 rounded-full flex items-center justify-center text-[11px] font-bold">
+                      {idx + 1}
+                    </span>
+                    {idx < arr.length - 1 && <span className="w-px flex-1 bg-emerald-200 my-1"></span>}
+                  </div>
+                  <p className="text-stone-700 text-sm leading-relaxed pb-4">{step}</p>
                 </div>
               ))}
             </div>
@@ -130,32 +136,32 @@ export function ItemCard({ item, regionId, onFeedback }: ItemCardProps) {
 
           {/* 3-1. 전처리 방법 (배출 전 준비) */}
           {item.treatment && (
-            <div className="bg-sky-50 border border-sky-100 rounded-xl p-4 mb-6 flex items-start gap-3">
-              <Droplets className="w-5 h-5 text-sky-600 mt-0.5 flex-shrink-0" />
+            <div className="bg-stone-50 border border-stone-200/80 rounded-xl p-4 mb-4 flex items-start gap-3">
+              <Droplets className="w-4 h-4 text-emerald-700 mt-0.5 flex-shrink-0" />
               <div>
-                <p className="text-sky-900 font-bold text-sm mb-1">배출 전 준비</p>
-                <p className="text-sky-800 text-sm leading-relaxed">{item.treatment}</p>
+                <p className="text-stone-900 font-bold text-sm mb-1">배출 전 준비</p>
+                <p className="text-stone-600 text-sm leading-relaxed">{item.treatment}</p>
               </div>
             </div>
           )}
 
           {/* 4. 주의사항 */}
           {item.caution && (
-            <div className="bg-amber-50 border border-amber-100 rounded-xl p-4 mb-6">
+            <div className="bg-amber-50 border border-amber-200/70 rounded-xl p-4 mb-4">
               <div className="flex items-start gap-2 mb-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5" />
-                <span className="font-bold text-amber-900 text-sm">주의사항</span>
+                <span className="font-bold text-amber-900 text-sm">이것만은 주의하세요</span>
               </div>
-              <ul className="space-y-1 ml-6">
+              <ul className="space-y-1.5 ml-6">
                 {splitData(item.caution).map((warn, idx) => (
-                  <li key={idx} className="text-xs text-amber-800 list-disc leading-relaxed">{warn}</li>
+                  <li key={idx} className="text-[13px] text-amber-800 list-disc leading-relaxed">{warn}</li>
                 ))}
               </ul>
             </div>
           )}
 
           {/* 5. 신고 버튼 */}
-          <div className="pt-4 border-t border-gray-100">
+          <div className="pt-3 border-t border-stone-100">
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -166,9 +172,9 @@ export function ItemCard({ item, regionId, onFeedback }: ItemCardProps) {
                   console.warn("아이템 ID가 없습니다.");
                 }
               }}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-gray-50 hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-xl transition-all text-xs font-medium"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-stone-400 hover:bg-red-50 hover:text-red-600 rounded-xl transition-colors text-xs font-semibold"
             >
-              <Flag className="w-4 h-4" />
+              <Flag className="w-3.5 h-3.5" />
               <span>잘못된 정보 신고하기</span>
             </button>
           </div>
