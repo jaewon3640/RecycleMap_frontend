@@ -22,6 +22,13 @@ export function ManifestRequestForm({ onCreated, onCancel }: ManifestRequestForm
   const [declaredKg, setDeclaredKg] = useState('');
   const [processorId, setProcessorId] = useState('');
   const [memo, setMemo] = useState('');
+  // W4 §4e 선택 입력. 비워 두면 날짜 무관 / 우리 회사 기본값
+  const [pickupDate, setPickupDate] = useState('');
+  const [windowOpen, setWindowOpen] = useState('');
+  const [windowClose, setWindowClose] = useState('');
+  const [serviceMinutes, setServiceMinutes] = useState('');
+  // 한쪽만 넣으면 나머지는 회사 기본값이라 화면은 비교할 수 없다 → 서버가 판단한다
+  const windowInvalid = windowOpen !== '' && windowClose !== '' && windowOpen >= windowClose;
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<unknown>(null);
 
@@ -36,6 +43,7 @@ export function ManifestRequestForm({ onCreated, onCancel }: ManifestRequestForm
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (windowInvalid) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -44,6 +52,10 @@ export function ManifestRequestForm({ onCreated, onCancel }: ManifestRequestForm
         declaredKg: Number(declaredKg),
         processorId: Number(processorId),
         memo: memo.trim() || null,
+        pickupDate: pickupDate || undefined,
+        windowOpen: windowOpen || undefined,
+        windowClose: windowClose || undefined,
+        serviceMinutes: serviceMinutes ? Number(serviceMinutes) : undefined,
       });
       onCreated(created.id);
     } catch (err) {
@@ -107,6 +119,70 @@ export function ManifestRequestForm({ onCreated, onCancel }: ManifestRequestForm
         </select>
       </div>
 
+      <fieldset className="rounded-2xl border border-gray-200 p-4 space-y-4">
+        <legend className="px-1 text-sm font-medium text-gray-700">
+          수거 일정 <span className="text-gray-400 font-normal">(선택)</span>
+        </legend>
+        <div>
+          <label htmlFor="pickupDate" className="block text-sm text-gray-700 mb-1">
+            수거 희망일
+          </label>
+          <input
+            id="pickupDate"
+            type="date"
+            value={pickupDate}
+            onChange={(e) => setPickupDate(e.target.value)}
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <span className="block text-sm text-gray-700 mb-1">수거 가능 시간</span>
+          <div className="flex items-center gap-2">
+            <input
+              type="time"
+              aria-label="수거 가능 시작 시각"
+              aria-invalid={windowInvalid}
+              value={windowOpen}
+              onChange={(e) => setWindowOpen(e.target.value)}
+              className={inputClass}
+            />
+            <span className="text-gray-400">~</span>
+            <input
+              type="time"
+              aria-label="수거 가능 끝 시각"
+              aria-invalid={windowInvalid}
+              value={windowClose}
+              onChange={(e) => setWindowClose(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+          {windowInvalid && (
+            <p role="alert" className="mt-1 text-sm text-red-600">
+              끝 시각은 시작 시각보다 늦어야 합니다.
+            </p>
+          )}
+        </div>
+        <div>
+          <label htmlFor="serviceMinutes" className="block text-sm text-gray-700 mb-1">
+            상차 시간 (분)
+          </label>
+          <input
+            id="serviceMinutes"
+            type="number"
+            min="1"
+            step="1"
+            inputMode="numeric"
+            value={serviceMinutes}
+            onChange={(e) => setServiceMinutes(e.target.value)}
+            placeholder="예: 15"
+            className={inputClass}
+          />
+        </div>
+        <p className="text-xs text-gray-500">
+          희망일을 비우면 아무 날이나 수거하고, 시간을 비우면 우리 회사 기본값을 씁니다.
+        </p>
+      </fieldset>
+
       <div>
         <label htmlFor="memo" className="block text-sm font-medium text-gray-700 mb-2">
           메모 <span className="text-gray-400 font-normal">(선택)</span>
@@ -133,7 +209,7 @@ export function ManifestRequestForm({ onCreated, onCancel }: ManifestRequestForm
         </button>
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || windowInvalid}
           className="flex-[2] py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow hover:shadow-lg flex items-center justify-center gap-2 disabled:opacity-50"
         >
           <Send className="w-4 h-4" />

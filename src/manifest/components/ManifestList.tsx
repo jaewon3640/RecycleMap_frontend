@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, FileText, Plus, Route, Truck } from 'lucide-react';
 import type { ManifestStatus, ManifestSummary, ManifestUser, UserRole } from '../types';
 import { MANIFEST_STATUSES } from '../types';
-import { STATUS_LABEL, formatDateTime, formatKg } from '../labels';
+import { STATUS_LABEL, formatDateTime, formatKg, formatPickupDate, formatWindow } from '../labels';
 import { USE_MOCK, listManifests } from '../manifestApi';
 import { MOCK_FOREIGN_MANIFEST_ID } from '../mock/mockServer';
 import { StatusBadge } from './StatusBadge';
@@ -157,6 +157,9 @@ export function ManifestList({ user, filter, onFilterChange, onSelect, onCreate,
                   <div className="text-xs text-gray-500 flex gap-3 flex-wrap">
                     <span>신고 {formatKg(m.declaredKg)}</span>
                     <span>순중량 {m.netKg === null ? '계근 전' : formatKg(m.netKg)}</span>
+                    <span>
+                      수거 {formatPickupDate(m.pickupDate)} {formatWindow(m.window)}
+                    </span>
                     <span>갱신 {formatDateTime(m.updatedAt)}</span>
                   </div>
                 </div>

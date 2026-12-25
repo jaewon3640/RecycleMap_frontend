@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Clock, FlaskConical, Package, RefreshCw, Scale, Truck } from 'lucide-react';
+import { Building2, CalendarClock, Clock, FlaskConical, Package, RefreshCw, Scale, Truck } from 'lucide-react';
 import type { Company, ManifestDetail, ManifestStatus, ManifestUser, WeighingRequest } from '../types';
 import {
   STATUS_LABEL,
   TRANSITION_LABEL,
   formatDateTime,
   formatKg,
+  formatPickupDate,
+  formatWindow,
 } from '../labels';
 import { USE_MOCK, getManifest, listCompanies, transitionManifest, weighManifest } from '../manifestApi';
 import { MOCK_MISSING_MANIFEST_ID, mockServer } from '../mock/mockServer';
@@ -158,6 +160,19 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
         <PartyCard icon={<Building2 className="w-4 h-4" />} label="배출" name={detail.emitter.name} />
         <PartyCard icon={<Truck className="w-4 h-4" />} label="운반" name={detail.transporter?.name ?? null} />
         <PartyCard icon={<Package className="w-4 h-4" />} label="처리" name={detail.processor.name} />
+      </section>
+
+      {/* 수거 일정 (W4 §4e). 시간창은 회사 기본값까지 적용한 실제 값 */}
+      <section className="bg-white rounded-3xl shadow-sm border border-gray-100 p-6">
+        <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-4">
+          <CalendarClock className="w-5 h-5 text-sky-600" />
+          수거 일정
+        </h3>
+        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+          <Field label="수거 희망일" value={formatPickupDate(detail.pickupDate)} />
+          <Field label="수거 가능 시간" value={formatWindow(detail.window)} />
+          <Field label="상차 시간" value={`${detail.serviceMinutes}분`} />
+        </dl>
       </section>
 
       {/* 작업 */}

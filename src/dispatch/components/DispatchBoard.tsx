@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckCircle2, Inbox, Play, RefreshCw, Route } from 'lucide-react';
 import type { Company, ManifestSummary, ManifestUser } from '../../manifest/types';
-import { formatKg } from '../../manifest/labels';
+import { formatKg, formatPickupDate, formatWindow } from '../../manifest/labels';
 import { listCompanies } from '../../manifest/manifestApi';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import {
@@ -16,9 +16,10 @@ import {
 } from '../dispatchApi';
 import { dispatchMock } from '../mock/dispatchMock';
 import type { Dispatch, PlanResponse, Vehicle } from '../types';
-import { describeConfirmError, describeDispatchError, formatKm, routeColor, todayString } from '../labels';
+import { describeConfirmError, describeDispatchError, formatKm, formatMinutes, routeColor, todayString } from '../labels';
 import { VehicleCard } from './VehicleCard';
 import { RouteMap, type RouteLine } from './RouteMap';
+import { RouteTimeline, type TimelineRow } from './RouteTimeline';
 
 // 사용자가 고른 날짜·처리 회사. 다른 화면에 갔다 와도 유지되도록 App이 들고 있는다. 고르지 않았으면 비어 있다.
 export interface BoardSelection {
@@ -53,7 +54,8 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
   const [notice, setNotice] = useState<{ text: string; manifestIds: number[] } | null>(null);
 
   const [planVehicleIds, setPlanVehicleIds] = useState<number[] | null>(null); // null = 모든 차량
-  const [planResult, setPlanResult] = useState<PlanResponse | null>(null);
+  const [timeWindows, setTimeWindows] = useState(true); // §4e 시간창 적용(기본 켬)
+  const [planResult, setPlanResult] = useState<(PlanResponse & { usedTimeWindows: boolean }) | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   // 미배정 건별 넣을 배차·위치
@@ -78,7 +80,7 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
       const [vs, ds, us] = await Promise.all([
         listVehicles(),
         listDispatches({ date }),
-        processorId === null ? Promise.resolve([]) : listUnassigned(processorId),
+        processorId === null ? Promise.resolve([]) : listUnassigned(processorId, date),
       ]);
       if (seq !== requestSeq.current) return;
       setVehicles(vs);
@@ -143,6 +145,15 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
     [dispatches, vehicles, vehicleIds],
   );
 
+  const timelineRows: TimelineRow[] = useMemo(
+    () =>
+      vehicles.flatMap((v) => {
+        const d = dispatchByVehicle.get(v.id);
+        return d && d.stops.length > 0 ? [{ vehicle: v, dispatch: d, color: routeColor(v.id, vehicleIds) }] : [];
+      }),
+    [vehicles, dispatchByVehicle, vehicleIds],
+  );
+
   // 액션 공통: 성공하면 응답(바뀐 Dispatch)으로 바꾸고 미배정 목록을 다시 받는다.
   const run = async (fn: () => Promise<Dispatch>, after?: (d: Dispatch) => void, isConfirm = false) => {
     setBusy(true);
@@ -155,7 +166,7 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
         const rest = prev.filter((x) => x.id !== d.id);
         return [...rest, d].sort((a, b) => a.vehicle.id - b.vehicle.id);
       });
-      if (processorId !== null) setUnassigned(await listUnassigned(processorId));
+      if (processorId !== null) setUnassigned(await listUnassigned(processorId, date));
       after?.(d);
     } catch (err) {
       setActionError(err);
@@ -171,8 +182,8 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
     setConfirmFailed(false);
     setNotice(null);
     try {
-      const res = await planDispatches({ date, processorId, vehicleIds: planVehicleIds ?? undefined });
-      setPlanResult(res);
+      const res = await planDispatches({ date, processorId, vehicleIds: planVehicleIds ?? undefined, timeWindows });
+      setPlanResult({ ...res, usedTimeWindows: timeWindows });
       setSelectedId(null);
       await load();
     } catch (err) {
@@ -288,10 +299,24 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
                 );
               })}
             </div>
+            <label className="ml-auto inline-flex items-center gap-2 text-sm font-semibold text-gray-700 cursor-pointer">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={timeWindows}
+                onChange={(e) => setTimeWindows(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className="relative w-9 h-5 rounded-full bg-gray-300 peer-checked:bg-green-600 peer-focus-visible:ring-2 ring-green-400 ring-offset-1 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4"
+              />
+              시간창 적용
+            </label>
             <button
               onClick={runPlan}
               disabled={locked || processorId === null || planVehicleIds?.length === 0}
-              className="ml-auto inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow hover:shadow-lg disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow hover:shadow-lg disabled:opacity-50"
             >
               <Play className="w-4 h-4" />
               {busy ? '실행 중...' : '자동 배차 실행'}
@@ -299,7 +324,8 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
           </div>
           <p className="text-xs text-gray-500">
             {processorName ?? '처리 회사'}(으)로 가는 미배정 수거 요청을 고른 차량에 나눕니다. 이 날짜의 기존 '계획' 배차는 새로
-            짜고, '확정' 차량은 건드리지 않습니다.
+            짜고, '확정' 차량은 건드리지 않습니다. 수거 희망일이 다른 날인 요청은 빠집니다.
+            {!timeWindows && ' 시간창을 끄면 수거 가능 시간과 차량 근무 시간을 보지 않습니다(비교용).'}
           </p>
 
           {planResult && (
@@ -314,9 +340,19 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
                   sub={`Savings만 ${formatKm(planResult.stats.savingsOnlyMeters)}`}
                 />
               </dl>
+              {planResult.usedTimeWindows ? (
+                <TimeWindowCost result={planResult} />
+              ) : (
+                <p className="text-sm text-gray-600">
+                  시간창을 적용하지 않은 결과입니다. 늦게 도착하는 정지점이 있을 수 있으니 타임라인에서 확인하세요.
+                </p>
+              )}
               {planResult.unassigned.length > 0 ? (
                 <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
-                  <p className="font-bold">용량이 모자라 {planResult.unassigned.length}건이 남았습니다.</p>
+                  <p className="font-bold">
+                    {planResult.usedTimeWindows ? '용량이나 시간창 때문에' : '용량이 모자라'} {planResult.unassigned.length}건이
+                    남았습니다.
+                  </p>
                   <ul className="mt-1 flex flex-wrap gap-2">
                     {planResult.unassigned.map((id) => {
                       const m = summaryById.get(id);
@@ -398,6 +434,8 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
             )}
           </div>
 
+          <RouteTimeline rows={timelineRows} selectedId={selectedId} />
+
           {/* 경로 지도 */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -455,6 +493,9 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
                       <span className="font-semibold text-gray-800">{m.emitter.name}</span>
                       <span className="text-gray-500">{m.wasteType.name}</span>
                       <span className="text-gray-700">{formatKg(m.declaredKg)}</span>
+                      <span className="text-xs text-gray-500">
+                        {formatPickupDate(m.pickupDate)} · {formatWindow(m.window)}
+                      </span>
                       <div className="ml-auto flex items-center gap-2">
                         <select
                           aria-label={`#${m.id} 넣을 차량`}
@@ -516,6 +557,56 @@ export function DispatchBoard({ user, selection, onSelectionChange, onOpenManife
             )}
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+// §4e "시간 제약의 비용": 같은 입력을 시간창 없이 돌린 값과 나란히
+function TimeWindowCost({ result }: { result: PlanResponse }) {
+  const s = result.stats;
+  const signed = (n: number, text: string) => (n === 0 ? '같음' : `${n > 0 ? '+' : '-'}${text}`);
+  const cars = s.vehicleCount - s.vehicleCountWithoutTw;
+  const meters = s.totalMeters - s.totalMetersWithoutTw;
+  return (
+    <div className="rounded-xl border border-gray-100 p-3 text-sm" aria-label="시간 제약의 비용">
+      <h3 className="font-bold text-gray-900 mb-2">시간 제약의 비용</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full max-w-xl text-left tabular-nums">
+          <thead>
+            <tr className="text-xs text-gray-500">
+              <th className="font-normal py-1 pr-4"></th>
+              <th className="font-normal py-1 pr-4">시간창 적용</th>
+              <th className="font-normal py-1 pr-4">시간창 없이</th>
+              <th className="font-normal py-1">차이</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th className="font-normal text-gray-600 py-1 pr-4">차량 수</th>
+              <td className="font-bold pr-4">{s.vehicleCount}대</td>
+              <td className="pr-4">{s.vehicleCountWithoutTw}대</td>
+              <td>{signed(cars, `${Math.abs(cars)}대`)}</td>
+            </tr>
+            <tr>
+              <th className="font-normal text-gray-600 py-1 pr-4">총거리</th>
+              <td className="font-bold pr-4">{formatKm(s.totalMeters)}</td>
+              <td className="pr-4">{formatKm(s.totalMetersWithoutTw)}</td>
+              <td>{signed(meters, formatKm(Math.abs(meters)))}</td>
+            </tr>
+            <tr>
+              <th className="font-normal text-gray-600 py-1 pr-4">총 대기 시간</th>
+              <td className="font-bold pr-4">{formatMinutes(s.waitMinutes)}</td>
+              <td className="pr-4 text-gray-400">-</td>
+              <td className="text-gray-400">-</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {result.unassigned.length > 0 && (
+        <p className="mt-2 text-xs text-gray-500">
+          남은 {result.unassigned.length}건은 '시간창 적용' 값에 들어 있지 않습니다. 시간창 없이 돌린 쪽과 실은 건수가 다를 수 있습니다.
+        </p>
       )}
     </div>
   );

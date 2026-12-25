@@ -1,8 +1,8 @@
 import { CheckCircle2, MapPin, Plus, Truck, X } from 'lucide-react';
-import { formatKg } from '../../manifest/labels';
+import { formatKg, formatWindow } from '../../manifest/labels';
 import { USE_MOCK } from '../../manifest/manifestApi';
 import type { Dispatch, Vehicle } from '../types';
-import { DISPATCH_STATUS_LABEL, DISPATCH_STATUS_STYLE, formatKm, formatTime } from '../labels';
+import { DISPATCH_STATUS_LABEL, DISPATCH_STATUS_STYLE, formatKm, formatMinutes, formatTime, lateMinutes } from '../labels';
 
 interface VehicleCardProps {
   vehicle: Vehicle;
@@ -85,6 +85,9 @@ export function VehicleCard({
           </div>
         </div>
 
+        <p className="text-xs text-gray-500">
+          근무 {vehicle.shiftStart}~{vehicle.shiftEnd}
+        </p>
         {dispatch && (
           <div className="flex items-center gap-3 text-xs text-gray-500">
             <span>배차 #{dispatch.id}</span>
@@ -133,7 +136,17 @@ export function VehicleCard({
                     </button>
                   </div>
                   <div className="text-xs text-gray-500">
-                    {formatKg(s.declaredKg)} · 도착 {formatTime(s.eta)}
+                    {formatKg(s.declaredKg)} · 시간창 {formatWindow(s.window)}
+                  </div>
+                  <div className="text-xs text-gray-500">
+                    도착 {formatTime(s.arrival)}
+                    {s.waitMinutes > 0 && (
+                      <span className="font-semibold text-amber-700"> · 대기 {formatMinutes(s.waitMinutes)}</span>
+                    )}
+                    {' · '}상차 {formatTime(s.serviceStart)}~{formatTime(s.departure)}
+                    {lateMinutes(s, dispatch.date) > 0 && (
+                      <span className="font-semibold text-red-600"> · {formatMinutes(lateMinutes(s, dispatch.date))} 늦음</span>
+                    )}
                   </div>
                 </div>
                 {editable && (
