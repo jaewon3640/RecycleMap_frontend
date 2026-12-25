@@ -15,6 +15,13 @@ import { QADetail } from "./components/QADetail";
 import { QAWrite } from "./components/QAWrite";
 // ✅ AdminDashboard를 import 합니다.
 import { AdminDashboard } from "./components/AdminDashboard";
+// 전자인계서(W3) 화면
+import { ManifestLayout } from "./manifest/components/ManifestLayout";
+import { ManifestList, ROLE_HOME, type StatusFilter } from "./manifest/components/ManifestList";
+import { ManifestRequestForm } from "./manifest/components/ManifestRequestForm";
+import { ManifestDetailView } from "./manifest/components/ManifestDetailView";
+import { clearManifestUser, loadManifestUser } from "./manifest/session";
+import type { ManifestUser } from "./manifest/types";
 
 export type ViewType =
   | "login"
@@ -29,7 +36,10 @@ export type ViewType =
   | "qa-list"
   | "qa-detail"
   | "qa-write"
-  | "admin-dashboard"; // ✅ 타입이 이미 잘 정의되어 있습니다.
+  | "admin-dashboard" // ✅ 타입이 이미 잘 정의되어 있습니다.
+  | "manifest-list" // 전자인계서: 역할별 첫 화면(목록)
+  | "manifest-request" // 배출자 수거 요청
+  | "manifest-detail"; // 인계서 상세
 
 export interface Region {
   id: string;
@@ -51,6 +61,8 @@ function getInitialView(): ViewType {
   const token = localStorage.getItem('accessToken');
   const role = localStorage.getItem('userRole');
   if (!token) return 'login';
+  // 로그인 응답에 user(역할·회사)가 있었으면 전자인계서 흐름
+  if (loadManifestUser()) return 'manifest-list';
   if (role === 'ADMIN' || role === 'ROLE_ADMIN') return 'admin-dashboard';
   return 'home';
 }
@@ -71,6 +83,22 @@ function App() {
 
   const [feedbackTarget, setFeedbackTarget] = useState<{id: number; name: string}>({ id: 0, name: "" });
   const [editingFeedback, setEditingFeedback] = useState<{id: number; content: string; trashDetailId: number;} | null>(null);
+
+  // 전자인계서 상태
+  const [manifestUser, setManifestUser] = useState<ManifestUser | null>(loadManifestUser);
+  const [manifestFilter, setManifestFilter] = useState<StatusFilter>(
+    () => (manifestUser ? ROLE_HOME[manifestUser.role].defaultFilter : "")
+  );
+  const [selectedManifestId, setSelectedManifestId] = useState<number | null>(null);
+  const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
+
+  const enterManifest = (user: ManifestUser) => {
+    setManifestUser(user);
+    setManifestFilter(ROLE_HOME[user.role].defaultFilter);
+    setSelectedManifestId(null);
+    setManifestEpoch((n) => n + 1);
+    setCurrentView("manifest-list");
+  };
 
   // 사용자 정보 상태 관리
   const [userEmail, setUserEmail] = useState<string>(
@@ -93,7 +121,14 @@ const handleLoginSuccess = (nickname: string, role: string) => {
   const savedEmail = localStorage.getItem('userEmail') || "";
   setUserEmail(savedEmail);
 
-  // 2. 권한에 따른 뷰 전환
+  // 2. 전자인계서 사용자(로그인 응답 user)면 역할별 첫 화면으로
+  const mUser = loadManifestUser();
+  if (mUser) {
+    enterManifest(mUser);
+    return;
+  }
+
+  // 3. (기존 시민용) 권한에 따른 뷰 전환
   // 백엔드에서 ROLE_ADMIN 또는 ADMIN 중 어떤 값으로 오는지 콘솔로 확인해보세요.
   console.log("받아온 권한:", role); 
 
@@ -125,6 +160,8 @@ const handleLoginSuccess = (nickname: string, role: string) => {
     localStorage.removeItem('userEmail');
     localStorage.removeItem('userRole');
     localStorage.removeItem('nickname');
+    clearManifestUser();
+    setManifestUser(null);
     setUserEmail("");
     setCurrentView("login");
 
@@ -152,6 +189,53 @@ const handleLoginSuccess = (nickname: string, role: string) => {
       
       {currentView === "signup" && (
         <Signup onGoToLogin={() => setCurrentView("login")} />
+      )}
+
+      {/* 전자인계서 섹션 */}
+      {manifestUser && currentView === "manifest-list" && (
+        <ManifestLayout
+          key={`list-${manifestEpoch}`}
+          user={manifestUser}
+          title={ROLE_HOME[manifestUser.role].title}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+        >
+          <ManifestList
+            user={manifestUser}
+            filter={manifestFilter}
+            onFilterChange={setManifestFilter}
+            onSelect={(id) => { setSelectedManifestId(id); setCurrentView("manifest-detail"); }}
+            onCreate={() => setCurrentView("manifest-request")}
+          />
+        </ManifestLayout>
+      )}
+
+      {manifestUser && currentView === "manifest-request" && (
+        <ManifestLayout
+          user={manifestUser}
+          title="수거 요청"
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+        >
+          <ManifestRequestForm
+            onCreated={(id) => { setSelectedManifestId(id); setCurrentView("manifest-detail"); }}
+            onCancel={() => setCurrentView("manifest-list")}
+          />
+        </ManifestLayout>
+      )}
+
+      {manifestUser && currentView === "manifest-detail" && selectedManifestId !== null && (
+        <ManifestLayout
+          key={`detail-${selectedManifestId}-${manifestEpoch}`}
+          user={manifestUser}
+          title={`인계서 #${selectedManifestId}`}
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+        >
+          <ManifestDetailView id={selectedManifestId} user={manifestUser} />
+        </ManifestLayout>
       )}
 
       {/* 2. 관리자 섹션 (추가됨) */}

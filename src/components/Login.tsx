@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Mail, Lock, Eye, EyeOff, Recycle, Leaf, ArrowRight, Sparkles, AlertCircle } from 'lucide-react';
 import { Logo } from './Logo';
-import api from '../api';
+import { USE_MOCK, login } from '../manifest/manifestApi';
+import { MOCK_ACCOUNTS } from '../manifest/mock/mockServer';
+import { clearManifestUser, extractManifestUser, saveManifestUser } from '../manifest/session';
+import { USER_ROLE_LABEL } from '../manifest/labels';
 
 interface LoginProps {
   // ✅ role 인자를 추가하여 App.tsx에 권한 정보를 넘깁니다.
@@ -22,18 +25,27 @@ export function Login({ onLoginSuccess, onGoToSignup }: LoginProps) {
     setError('');
 
     try {
-      const response = await api.post('/api/auth/login', {
-        email: email,
-        password: password,
-      });
-
-      // ✅ 백엔드 응답에서 role을 추가로 구조 분해 할당합니다.
-      const { accessToken, refreshToken, nickname, role } = response.data;
+      // 목 모드(VITE_USE_MOCK=true)에서는 데모 계정만 목으로 처리된다.
+      const data = await login(email, password);
+      const { accessToken, refreshToken } = data;
 
       localStorage.setItem('accessToken', accessToken);
       localStorage.setItem('refreshToken', refreshToken);
+      localStorage.setItem('userEmail', email);
+
+      // W3 계약: 응답에 user(역할·회사)가 있으면 저장 → App이 역할별 첫 화면으로 보낸다.
+      const manifestUser = extractManifestUser(data);
+      if (manifestUser) {
+        saveManifestUser(manifestUser);
+        onLoginSuccess(manifestUser.name, manifestUser.role);
+        return;
+      }
+
+      // 기존(시민용) 응답: nickname, role
+      clearManifestUser();
+      const nickname = data.nickname ?? '';
+      const role = data.role ?? '';
       localStorage.setItem('nickname', nickname);
-      localStorage.setItem('userEmail', email); 
       // ✅ 나중을 위해 로컬 스토리지에도 권한 정보를 저장합니다.
       localStorage.setItem('userRole', role);
 
@@ -177,6 +189,27 @@ export function Login({ onLoginSuccess, onGoToSignup }: LoginProps) {
                   {!isLoading && <ArrowRight className="w-5 h-5" />}
                 </button>
               </form>
+
+              {USE_MOCK && (
+                <div className="mt-5 bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">
+                  <p className="font-bold mb-2">목 모드 데모 계정 (비밀번호 아무 값)</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MOCK_ACCOUNTS.map((a) => (
+                      <button
+                        key={a.email}
+                        type="button"
+                        onClick={() => {
+                          setEmail(a.email);
+                          setPassword('demo');
+                        }}
+                        className="px-2 py-1 bg-white border border-amber-200 rounded-md hover:bg-amber-100"
+                      >
+                        {USER_ROLE_LABEL[a.user.role]} · {a.email}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="relative my-8">
                 <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-gray-200"></div></div>
