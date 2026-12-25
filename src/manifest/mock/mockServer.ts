@@ -33,6 +33,21 @@ const COMPANIES: Company[] = [
   { id: 21, name: '△△물류', role: 'TRANSPORTER', district: '오산시' },
   { id: 30, name: 'OO자원', role: 'PROCESSOR', district: '용인시 처인구' },
   { id: 31, name: '△△환경', role: 'PROCESSOR', district: '평택시' },
+  // W4 배차 확인용 배출 회사 (수거 지점이 여러 곳 있어야 경로가 의미 있다)
+  { id: 12, name: '가람정밀', role: 'EMITTER', district: '수원시 영통구' },
+  { id: 13, name: '나래식품', role: 'EMITTER', district: '수원시 팔달구' },
+  { id: 14, name: '다온전자', role: 'EMITTER', district: '수원시 영통구' },
+  { id: 15, name: '라온포장', role: 'EMITTER', district: '수원시 권선구' },
+  { id: 16, name: '마루가구', role: 'EMITTER', district: '수원시 장안구' },
+  { id: 17, name: '바다수산', role: 'EMITTER', district: '화성시' },
+  { id: 18, name: '사랑인쇄', role: 'EMITTER', district: '수원시 팔달구' },
+  { id: 19, name: '아름섬유', role: 'EMITTER', district: '오산시' },
+  { id: 22, name: '자연농산', role: 'EMITTER', district: '용인시 기흥구' },
+  { id: 23, name: '차오름금속', role: 'EMITTER', district: '화성시' },
+  { id: 24, name: '카라화장품', role: 'EMITTER', district: '수원시 영통구' },
+  { id: 25, name: '타래제지', role: 'EMITTER', district: '용인시 기흥구' },
+  { id: 26, name: '파랑물산', role: 'EMITTER', district: '수원시 권선구' },
+  { id: 27, name: '하늘기계', role: 'EMITTER', district: '오산시' },
 ];
 
 const WASTE_TYPES: WasteType[] = [
@@ -96,7 +111,7 @@ interface MockDb {
   manifests: StoredManifest[];
 }
 
-const STORAGE_KEY = 'mockManifestDb.v1';
+const STORAGE_KEY = 'mockManifestDb.v2'; // v2: W4 배차용 배출 회사·수거 요청 추가
 const LATENCY_MS = 250;
 
 function actorOf(userId: number): IdName {
@@ -187,6 +202,17 @@ function seed(): MockDb {
   make(10, 31, 1, 1300, P.slice(0, 1));
   make(11, 30, 4, 900, P.slice(0, 1));
   make(10, 30, 1, 1100, P.slice(0, 1));
+  // W4 배차 확인용 수거 요청: 처리 회사 OO자원(30) 18건, △△환경(31) 3건.
+  // OO자원 건의 합이 차량 용량 합(26,000kg)을 조금 넘어 자동 배차에서 미배정이 생긴다.
+  const W4: Array<[number, number, number]> = [
+    [12, 1, 1400], [13, 5, 900], [14, 4, 2200], [15, 1, 1600], [16, 3, 1300], [17, 2, 1800],
+    [18, 5, 700], [19, 1, 1500], [22, 3, 2000], [23, 4, 2400], [24, 1, 800], [25, 5, 1700],
+    [26, 2, 1100], [27, 1, 1900], [12, 3, 600], [14, 1, 1200], [17, 4, 1500], [23, 1, 1000],
+  ];
+  W4.forEach(([emitterId, wasteTypeId, kg]) => make(emitterId, 30, wasteTypeId, kg, P.slice(0, 1)));
+  make(13, 31, 1, 1200, P.slice(0, 1));
+  make(19, 31, 3, 900, P.slice(0, 1));
+  make(27, 31, 5, 1400, P.slice(0, 1));
 
   return { seq: id, manifests };
 }
@@ -209,8 +235,12 @@ function saveDb(db: MockDb): void {
   sessionStorage.setItem(STORAGE_KEY, JSON.stringify(db));
 }
 
+// 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
+export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v1';
+
 export function resetMockDb(): void {
   sessionStorage.removeItem(STORAGE_KEY);
+  sessionStorage.removeItem(MOCK_DISPATCH_STORAGE_KEY);
 }
 
 // ───────────── 오류 흉내 (axios 오류 형태로 던져 화면의 오류 처리 경로를 그대로 탄다) ─────────────
@@ -510,3 +540,19 @@ export const mockServer = {
     saveDb(db);
   },
 };
+
+// ───────────── 배차 목(src/dispatch/mock)이 쓰는 저장소 접근 ─────────────
+// 배차 확정 시 인계서를 REQUESTED → ASSIGNED로 바꿔야 하므로 같은 저장소를 공유한다(실제의 manifestPort 역할).
+export const mockManifestStore = {
+  load: loadDb,
+  save: saveDb,
+  companies: COMPANIES,
+  companyIdName,
+  toSummary,
+  // 확정용 전이. 상태·버전 검사는 호출하는 쪽(배차 목)이 먼저 한다.
+  assign(m: StoredManifest, transporterId: number, actor: ManifestUser) {
+    m.transporterId = transporterId;
+    applyTransition(m, 'ASSIGNED', actor, null);
+  },
+};
+export type MockStoredManifest = StoredManifest;

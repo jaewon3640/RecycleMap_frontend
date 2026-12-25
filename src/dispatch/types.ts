@@ -1,0 +1,103 @@
+// W4 API 계약(w4-api-contract.md) 타입 정의 — 차량 · 자동 배차 · 수동 배정.
+// 계약을 바꿔야 하면 이 파일보다 계약 문서를 먼저 고친다.
+import type { IdName } from '../manifest/types';
+
+// ───────────── enum (§1) ─────────────
+export type DispatchStatus = 'PLANNED' | 'CONFIRMED' | 'DONE';
+
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+// ───────────── 차량 (§4 GET /api/vehicles) ─────────────
+export interface Vehicle {
+  id: number;
+  transporter: IdName;
+  plate: string;
+  capacityKg: number;
+  depot: LatLng;
+}
+
+// ───────────── 배차 (§4 Dispatch) ─────────────
+export interface DispatchVehicle {
+  id: number;
+  plate: string;
+  capacityKg: number;
+  transporter: IdName;
+}
+
+export interface RouteStop {
+  seq: number;
+  manifestId: number;
+  emitter: IdName;
+  lat: number;
+  lng: number;
+  declaredKg: number;
+  eta: string; // ISO-8601 + 오프셋
+}
+
+export interface DispatchProcessor extends IdName, LatLng {}
+
+export interface Dispatch {
+  id: number;
+  date: string; // YYYY-MM-DD (운행 날짜)
+  status: DispatchStatus;
+  version: number;
+  vehicle: DispatchVehicle; // depot은 없다 → 지도는 GET /api/vehicles 의 depot을 vehicle.id로 붙여 쓴다
+  assignedKg: number;
+  totalMeters: number;
+  stops: RouteStop[]; // seq 순
+  processor: DispatchProcessor; // 마지막 하차지
+}
+
+// ───────────── 자동 배차 (§4 POST /api/dispatches/plan) ─────────────
+export interface PlanRequest {
+  date: string;
+  processorId: number;
+  vehicleIds?: number[]; // 생략 시 모든 차량
+}
+
+export interface PlanStats {
+  totalMeters: number;
+  vehicleCount: number;
+  elapsedMs: number;
+  savingsOnlyMeters: number; // 지역 탐색(2-opt·relocate) 전 거리
+}
+
+export interface PlanResponse {
+  date: string;
+  dispatches: Dispatch[];
+  unassigned: number[]; // 실을 수 없어 남은 인계서 id
+  stats: PlanStats;
+}
+
+// ───────────── 수동 배정 (§4, §4b-3) ─────────────
+export interface AddStopRequest {
+  manifestId: number;
+  seq: number | null; // null이면 서버가 cheapest insertion으로 끼워 넣음
+  version: number;
+}
+
+export interface ConfirmRequest {
+  version: number;
+}
+
+export interface CreateDispatchRequest {
+  date: string;
+  vehicleId: number;
+  processorId: number;
+}
+
+export interface ListDispatchesParams {
+  date: string; // 필수
+  vehicleId?: number;
+}
+
+// ───────────── 오류 (§3 추가분) ─────────────
+export type DispatchErrorCode =
+  | 'DISPATCH_NOT_FOUND'
+  | 'VEHICLE_NOT_FOUND'
+  | 'CAPACITY_EXCEEDED'
+  | 'ALREADY_DISPATCHED'
+  | 'NOTHING_TO_DISPATCH';
