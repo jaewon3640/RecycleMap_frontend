@@ -4,7 +4,7 @@ import {
   Trash2, MessageCircle, ClipboardList, Send, Edit2, Check, X,
   ChevronLeft, ChevronRight
 } from 'lucide-react';
-import api from '../api';
+import api, { isForbidden, getForbiddenMessage } from '../api';
 
 const PAGE_SIZE = 20;
 
@@ -46,6 +46,8 @@ export function AdminDashboard({ onBack }: { onBack: () => void }) {
   const [boards, setBoards] = useState<BoardResponse[]>([]);
   const [feedbacks, setFeedbacks] = useState<FeedbackResponse[]>([]);
   const [loading, setLoading] = useState(false);
+  // 403(권한 없음) 시 화면에 보여줄 안내 문구
+  const [forbiddenMessage, setForbiddenMessage] = useState<string | null>(null);
 
   // 페이지네이션 상태
   const [currentPage, setCurrentPage] = useState(0);
@@ -67,6 +69,7 @@ export function AdminDashboard({ onBack }: { onBack: () => void }) {
 
   const fetchData = async (page: number = 0) => {
     setLoading(true);
+    setForbiddenMessage(null);
     try {
       if (activeTab === 'boards') {
         const res = await api.get('/api/board', {
@@ -88,7 +91,17 @@ export function AdminDashboard({ onBack }: { onBack: () => void }) {
         setCurrentPage(pageData.number ?? 0);
       }
     } catch (err) {
-      console.error("데이터 로딩 실패:", err);
+      if (isForbidden(err)) {
+        // 권한 없음: 목록은 빈 상태로 두고 화면 안에 안내
+        if (activeTab === 'boards') setBoards([]);
+        else setFeedbacks([]);
+        setTotalPages(0);
+        setTotalElements(0);
+        setCurrentPage(0);
+        setForbiddenMessage(getForbiddenMessage(err));
+      } else {
+        console.error("데이터 로딩 실패:", err);
+      }
     } finally {
       setLoading(false);
     }
@@ -366,6 +379,12 @@ export function AdminDashboard({ onBack }: { onBack: () => void }) {
                         <div className="flex justify-center">
                           <div className="w-6 h-6 border-4 border-green-500 border-t-transparent rounded-full animate-spin"></div>
                         </div>
+                      </td>
+                    </tr>
+                  ) : forbiddenMessage ? (
+                    <tr>
+                      <td colSpan={4} className="px-6 py-20 text-center text-sm font-bold text-red-500">
+                        {forbiddenMessage}
                       </td>
                     </tr>
                   ) : activeTab === 'boards' ? (
