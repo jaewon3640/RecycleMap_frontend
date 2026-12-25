@@ -113,6 +113,7 @@ function App() {
           title={ROLE_HOME[manifestUser.role].title}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenFeedbacks={() => setCurrentView("admin-dashboard")}
         >
           <ManifestList
             user={manifestUser}
