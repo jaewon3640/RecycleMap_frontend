@@ -30,10 +30,11 @@ export async function listDispatches(params: ListDispatchesParams): Promise<Disp
   return data ?? [];
 }
 
-// §4b-1: REQUESTED이면서 어느 dispatch에도 없는 인계서. 날짜 인자 없음.
-export async function listUnassigned(processorId?: number): Promise<ManifestSummary[]> {
-  if (USE_MOCK) return dispatchMock.listUnassigned(processorId);
-  const { data } = await api.get<ManifestSummary[]>('/api/dispatches/unassigned', { params: { processorId } });
+// §4b-1: REQUESTED이면서 어느 dispatch에도 없는 인계서.
+// §4e: date를 주면 pickupDate가 없거나 그 날짜와 같은 것만 온다(자동 배차 대상과 같은 규칙).
+export async function listUnassigned(processorId?: number, date?: string): Promise<ManifestSummary[]> {
+  if (USE_MOCK) return dispatchMock.listUnassigned(processorId, date);
+  const { data } = await api.get<ManifestSummary[]>('/api/dispatches/unassigned', { params: { processorId, date } });
   return data ?? [];
 }
 

@@ -16,6 +16,7 @@ import type {
   ManifestStatus,
   ManifestSummary,
   ManifestUser,
+  TimeWindow,
   TransitionRequest,
   WasteType,
   Weighing,
@@ -58,6 +59,12 @@ const WASTE_TYPES: WasteType[] = [
   { id: 5, code: '51-05', name: '폐지' },
 ];
 
+// W4 §4e: 배출 회사 기본 시간창·상차 시간 (기본 09:00~18:00, 15분)
+const DEFAULT_PICKUP = { open: '09:00', close: '18:00', serviceMinutes: 15 };
+const COMPANY_PICKUP: Record<number, typeof DEFAULT_PICKUP> = {
+  15: { open: '10:00', close: '16:00', serviceMinutes: 20 }, // 라온포장: 기본값이 다른 회사
+};
+
 export interface MockAccount {
   email: string;
   user: ManifestUser;
@@ -99,6 +106,11 @@ interface StoredManifest {
   processorId: number;
   declaredKg: number;
   memo: string | null;
+  // W4 §4e. null이면 날짜 무관 / 회사 기본값
+  pickupDate: string | null;
+  windowOpen: string | null;
+  windowClose: string | null;
+  serviceMinutes: number | null;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -111,7 +123,7 @@ interface MockDb {
   manifests: StoredManifest[];
 }
 
-const STORAGE_KEY = 'mockManifestDb.v2'; // v2: W4 배차용 배출 회사·수거 요청 추가
+const STORAGE_KEY = 'mockManifestDb.v3'; // v3: 수거 희망일·시간창(W4 §4e) 추가
 const LATENCY_MS = 250;
 
 function actorOf(userId: number): IdName {
@@ -121,6 +133,16 @@ function actorOf(userId: number): IdName {
 
 function minutesAgo(min: number): string {
   return toOffsetIso(new Date(Date.now() - min * 60_000));
+}
+
+function dayFromToday(offset: number): string {
+  return toOffsetIso(new Date(Date.now() + offset * 86_400_000)).slice(0, 10);
+}
+
+interface SeedPickup {
+  day?: number; // 오늘 기준 수거 희망일(0=오늘)
+  window?: [string, string];
+  service?: number;
 }
 
 // 시드: 상태별 인계서를 고루 만든다. path는 거쳐 온 상태 순서.
@@ -134,7 +156,14 @@ function seed(): MockDb {
     wasteTypeId: number,
     declaredKg: number,
     path: ManifestStatus[],
-    opts: { transporterId?: number; memo?: string; rejectMemo?: string; gross?: number; tare?: number } = {},
+    opts: {
+      transporterId?: number;
+      memo?: string;
+      rejectMemo?: string;
+      gross?: number;
+      tare?: number;
+      pickup?: SeedPickup;
+    } = {},
   ) => {
     const startMin = 60 * 24 * 3 - manifests.length * 120;
     const actorFor = (to: ManifestStatus): number => {
@@ -172,6 +201,10 @@ function seed(): MockDb {
       processorId,
       declaredKg,
       memo: opts.memo ?? null,
+      pickupDate: opts.pickup?.day === undefined ? null : dayFromToday(opts.pickup.day),
+      windowOpen: opts.pickup?.window?.[0] ?? null,
+      windowClose: opts.pickup?.window?.[1] ?? null,
+      serviceMinutes: opts.pickup?.service ?? null,
       version: path.length - 1,
       createdAt: history[0].at,
       updatedAt: history[history.length - 1].at,
@@ -204,12 +237,30 @@ function seed(): MockDb {
   make(10, 30, 1, 1100, P.slice(0, 1));
   // W4 배차 확인용 수거 요청: 처리 회사 OO자원(30) 18건, △△환경(31) 3건.
   // OO자원 건의 합이 차량 용량 합(26,000kg)을 조금 넘어 자동 배차에서 미배정이 생긴다.
-  const W4: Array<[number, number, number]> = [
-    [12, 1, 1400], [13, 5, 900], [14, 4, 2200], [15, 1, 1600], [16, 3, 1300], [17, 2, 1800],
-    [18, 5, 700], [19, 1, 1500], [22, 3, 2000], [23, 4, 2400], [24, 1, 800], [25, 5, 1700],
-    [26, 2, 1100], [27, 1, 1900], [12, 3, 600], [14, 1, 1200], [17, 4, 1500], [23, 1, 1000],
+  // 시간창(§4e): 이른 창·늦은 창을 섞어 대기와 순서 변화가 생기게 한다. 25(타래제지)는 내일만 수거할 수 있다.
+  const W4: Array<[number, number, number, SeedPickup?]> = [
+    [12, 1, 1400, { window: ['09:00', '11:00'] }],
+    [13, 5, 900, { window: ['13:00', '15:00'] }],
+    [14, 4, 2200],
+    [15, 1, 1600],
+    [16, 3, 1300, { window: ['09:00', '10:00'] }],
+    [17, 2, 1800],
+    [18, 5, 700, { window: ['14:00', '16:00'], service: 10 }],
+    [19, 1, 1500, { window: ['09:00', '12:00'] }],
+    [22, 3, 2000, { window: ['10:00', '12:00'], service: 30 }],
+    [23, 4, 2400, { window: ['13:00', '17:00'] }],
+    [24, 1, 800, { day: 0 }],
+    [25, 5, 1700, { day: 1 }],
+    [26, 2, 1100, { window: ['15:00', '17:30'] }],
+    [27, 1, 1900],
+    [12, 3, 600, { day: 0, window: ['09:30', '11:30'] }],
+    [14, 1, 1200],
+    [17, 4, 1500],
+    [23, 1, 1000],
   ];
-  W4.forEach(([emitterId, wasteTypeId, kg]) => make(emitterId, 30, wasteTypeId, kg, P.slice(0, 1)));
+  W4.forEach(([emitterId, wasteTypeId, kg, pickup]) =>
+    make(emitterId, 30, wasteTypeId, kg, P.slice(0, 1), { pickup }),
+  );
   make(13, 31, 1, 1200, P.slice(0, 1));
   make(19, 31, 3, 900, P.slice(0, 1));
   make(27, 31, 5, 1400, P.slice(0, 1));
@@ -236,7 +287,7 @@ function saveDb(db: MockDb): void {
 }
 
 // 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
-export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v1';
+export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v2';
 
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
@@ -338,6 +389,13 @@ function roleAllows(u: ManifestUser, m: StoredManifest, to: ManifestStatus): boo
   }
 }
 
+// W4 §4e: 회사 기본값까지 적용한 실제 시간창·상차 시간
+function effectivePickup(emitterId: number, m: Pick<StoredManifest, 'windowOpen' | 'windowClose' | 'serviceMinutes'>) {
+  const base = COMPANY_PICKUP[emitterId] ?? DEFAULT_PICKUP;
+  const window: TimeWindow = { open: m.windowOpen ?? base.open, close: m.windowClose ?? base.close };
+  return { window, serviceMinutes: m.serviceMinutes ?? base.serviceMinutes };
+}
+
 function toSummary(m: StoredManifest): ManifestSummary {
   return {
     id: m.id,
@@ -348,6 +406,8 @@ function toSummary(m: StoredManifest): ManifestSummary {
     processor: companyIdName(m.processorId),
     declaredKg: m.declaredKg,
     netKg: m.weighing?.netKg ?? null,
+    pickupDate: m.pickupDate,
+    ...effectivePickup(m.emitterId, m),
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };
@@ -425,6 +485,22 @@ export const mockServer = {
       if (!(body.declaredKg > 0)) fail(400, 'INVALID_INPUT', '신고 무게는 0보다 커야 합니다.');
       if (!COMPANIES.some((c) => c.id === body.processorId && c.role === 'PROCESSOR'))
         fail(400, 'INVALID_INPUT', '처리 회사를 선택하세요.');
+      // W4 §4e 선택 필드. 한쪽 시각만 오면 나머지는 회사 기본값으로 채운 뒤 비교한다.
+      const pickup = {
+        pickupDate: body.pickupDate ?? null,
+        windowOpen: body.windowOpen ?? null,
+        windowClose: body.windowClose ?? null,
+        serviceMinutes: body.serviceMinutes ?? null,
+      };
+      if (pickup.pickupDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(pickup.pickupDate))
+        fail(400, 'INVALID_INPUT', 'pickupDate는 YYYY-MM-DD 형식입니다.');
+      if ([pickup.windowOpen, pickup.windowClose].some((t) => t !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
+        fail(400, 'INVALID_INPUT', '수거 가능 시간은 HH:mm 형식입니다.');
+      if (pickup.serviceMinutes !== null && !(Number.isInteger(pickup.serviceMinutes) && pickup.serviceMinutes > 0))
+        fail(400, 'INVALID_INPUT', '상차 시간은 1분 이상의 정수입니다.');
+      const { window } = effectivePickup(u.company.id, pickup);
+      if (window.open >= window.close)
+        fail(400, 'INVALID_INPUT', `수거 가능 시간의 시작(${window.open})은 끝(${window.close})보다 빨라야 합니다.`);
       const db = loadDb();
       const at = toOffsetIso(new Date());
       const m: StoredManifest = {
@@ -436,6 +512,7 @@ export const mockServer = {
         processorId: body.processorId,
         declaredKg: round1(body.declaredKg),
         memo: body.memo,
+        ...pickup,
         version: 0,
         createdAt: at,
         updatedAt: at,
@@ -573,6 +650,7 @@ export const mockManifestStore = {
   companies: COMPANIES,
   companyIdName,
   toSummary,
+  pickupOf: (m: StoredManifest) => effectivePickup(m.emitterId, m),
   // 확정용 전이. 상태·버전 검사는 호출하는 쪽(배차 목)이 먼저 한다.
   assign(m: StoredManifest, transporterId: number, actor: ManifestUser, memo: string) {
     m.transporterId = transporterId;

@@ -1,6 +1,6 @@
 import { getApiError } from '../api';
 import { describeError, type ErrorView } from '../manifest/components/ErrorNotice';
-import type { DispatchStatus } from './types';
+import type { DispatchStatus, RouteStop } from './types';
 
 export const DISPATCH_STATUS_LABEL: Record<DispatchStatus, string> = {
   PLANNED: '계획',
@@ -27,10 +27,39 @@ export function formatKm(meters: number | null | undefined): string {
   return `${(meters / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} km`;
 }
 
+// "HH:mm" → 자정부터 분
+export function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+// 응답 시각(ISO) → 운행일 자정(한국 시간)부터 분. 타임라인 가로 위치에 쓴다.
+export function minuteOfRun(iso: string, date: string): number {
+  return (new Date(iso).getTime() - new Date(`${date}T00:00:00+09:00`).getTime()) / 60_000;
+}
+
+// 시간창 마감보다 늦게 도착한 분. 시간창을 끄고 짠 배차에서만 0보다 클 수 있다.
+export function lateMinutes(stop: RouteStop, date: string): number {
+  return Math.max(0, Math.round(minuteOfRun(stop.arrival, date) - toMinutes(stop.window.close)));
+}
+
+export function formatMinutes(min: number): string {
+  const h = Math.floor(min / 60);
+  const m = Math.round(min % 60);
+  if (h === 0) return `${m}분`;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+// 시간창이 한국 시각("HH:mm")이므로 도착·출발도 브라우저 시간대와 상관없이 한국 시각으로 보여 준다
 export function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return d.toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'Asia/Seoul',
+  });
 }
 
 // 오늘 날짜(로컬) YYYY-MM-DD
@@ -41,7 +70,8 @@ export function todayString(): string {
 }
 
 // 계약 W4 §3 오류를 배차 보드 문구로. 해당 없는 것은 W3 describeError로 넘긴다.
-// 409는 모두 "보고 있는 보드가 낡았을 수 있다"는 뜻이라, 용량 초과를 뺀 나머지에 다시 불러오기를 붙인다.
+// 409는 대부분 "보고 있는 보드가 낡았을 수 있다"는 뜻이라 다시 불러오기를 붙인다.
+// 용량 초과와 시간창 위반은 다시 불러와도 같은 결과라 붙이지 않는다.
 export function describeDispatchError(err: unknown): ErrorView {
   const { status, code, message } = getApiError(err);
   switch (code) {
@@ -57,6 +87,14 @@ export function describeDispatchError(err: unknown): ErrorView {
         tone: 'warn',
         title: '차량 용량을 넘습니다',
         message: message ?? '이 인계서를 넣으면 차량 용량을 넘습니다. 다른 차량을 고르거나 정지점을 빼세요.',
+        needsReload: false,
+      };
+    case 'TIME_WINDOW_VIOLATION':
+      // §4e: 어느 정지점이 몇 분 늦는지는 서버 메시지에 있다 → 그대로 보여 준다
+      return {
+        tone: 'warn',
+        title: '시간창을 지킬 수 없습니다',
+        message: message ?? '이 인계서를 넣으면 수거 가능 시간이나 차량 근무 시간을 어깁니다.',
         needsReload: false,
       };
     case 'ALREADY_DISPATCHED':

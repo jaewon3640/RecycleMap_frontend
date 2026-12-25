@@ -63,6 +63,12 @@ export interface WasteType {
   name: string;
 }
 
+// W4 §4e: 수거 가능 시간 "HH:mm"
+export interface TimeWindow {
+  open: string;
+  close: string;
+}
+
 export interface ManifestSummary {
   id: number;
   status: ManifestStatus;
@@ -72,6 +78,9 @@ export interface ManifestSummary {
   processor: IdName;
   declaredKg: number;
   netKg: number | null; // 계근 전 null
+  pickupDate: string | null; // W4 §4e. YYYY-MM-DD, null이면 날짜 무관
+  window: TimeWindow; // 회사 기본값까지 적용한 실제 값
+  serviceMinutes: number; // 상차 시간(분), 회사 기본값 적용 후
   createdAt: string;
   updatedAt: string;
 }
@@ -113,6 +122,11 @@ export interface CreateManifestRequest {
   declaredKg: number;
   processorId: number;
   memo: string | null;
+  // W4 §4e 선택 필드. 빼면 날짜 무관 / 배출 회사 기본값
+  pickupDate?: string;
+  windowOpen?: string; // "HH:mm"
+  windowClose?: string;
+  serviceMinutes?: number;
 }
 
 export interface TransitionRequest {

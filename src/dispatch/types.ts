@@ -1,6 +1,6 @@
 // W4 API 계약(w4-api-contract.md) 타입 정의 — 차량 · 자동 배차 · 수동 배정.
 // 계약을 바꿔야 하면 이 파일보다 계약 문서를 먼저 고친다.
-import type { IdName } from '../manifest/types';
+import type { IdName, TimeWindow } from '../manifest/types';
 
 // ───────────── enum (§1) ─────────────
 export type DispatchStatus = 'PLANNED' | 'CONFIRMED' | 'DONE';
@@ -17,6 +17,8 @@ export interface Vehicle {
   plate: string;
   capacityKg: number;
   depot: LatLng;
+  shiftStart: string; // §4e. "HH:mm"
+  shiftEnd: string;
 }
 
 // ───────────── 배차 (§4 Dispatch) ─────────────
@@ -35,7 +37,13 @@ export interface RouteStop {
   lat: number;
   lng: number;
   declaredKg: number;
-  eta: string; // ISO-8601 + 오프셋
+  eta: string; // ISO-8601 + 오프셋. §4e부터 serviceStart와 같은 값
+  // §4e: 도착 → (대기) → 상차 시작 → 출발
+  arrival: string;
+  serviceStart: string;
+  departure: string;
+  window: TimeWindow;
+  waitMinutes: number;
 }
 
 export interface DispatchProcessor extends IdName, LatLng {}
@@ -57,6 +65,7 @@ export interface PlanRequest {
   date: string;
   processorId: number;
   vehicleIds?: number[]; // 생략 시 모든 차량
+  timeWindows?: boolean; // §4e. 생략 시 true. false면 1차 방식(시간창 무시, 비교용)
 }
 
 export interface PlanStats {
@@ -64,6 +73,10 @@ export interface PlanStats {
   vehicleCount: number;
   elapsedMs: number;
   savingsOnlyMeters: number; // 지역 탐색(2-opt·relocate) 전 거리
+  // §4e: 같은 입력을 시간창 없이 돌린 결과 → "시간 제약의 비용"
+  vehicleCountWithoutTw: number;
+  totalMetersWithoutTw: number;
+  waitMinutes: number; // 총 대기 시간
 }
 
 export interface PlanResponse {
@@ -101,4 +114,5 @@ export type DispatchErrorCode =
   | 'VEHICLE_NOT_FOUND'
   | 'CAPACITY_EXCEEDED'
   | 'ALREADY_DISPATCHED'
-  | 'NOTHING_TO_DISPATCH';
+  | 'NOTHING_TO_DISPATCH'
+  | 'TIME_WINDOW_VIOLATION'; // §4e

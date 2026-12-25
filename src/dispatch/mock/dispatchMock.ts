@@ -1,10 +1,10 @@
 // 배차 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 dispatchApi.ts가 쓴다.
-// 계약(w4-api-contract.md §2·§3·§4·§4b·§4c·§4d)의 권한·용량·상태·version 규칙과 오류 응답을 흉내 낸다.
+// 계약(w4-api-contract.md §2·§3·§4·§4b·§4c·§4d·§4e)의 권한·용량·상태·version 규칙과 오류 응답을 흉내 낸다.
 // 인계서는 W3 목(src/manifest/mock/mockServer.ts)의 저장소를 같이 쓴다 → 확정하면 W3 상세에서 ASSIGNED로 보인다.
 //
 // 자동 배차 알고리즘은 화면 확인용 근사다(실제 백엔드: Clarke-Wright Savings → 2-opt + relocate).
-//   초기해: 차량별 최근접 이웃(용량 안에서) → savingsOnlyMeters
-//   개선:   2-opt                             → totalMeters
+//   초기해: 차량별 최근접 이웃(용량 안에서. 시간창을 쓰면 상차를 가장 빨리 시작할 수 있는 곳) → savingsOnlyMeters
+//   개선:   2-opt(시간창을 쓰면 지키는 순서만)                                             → totalMeters
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import type { ManifestErrorCode, ManifestSummary, ManifestUser } from '../../manifest/types';
 import { loadManifestUser } from '../../manifest/session';
@@ -28,6 +28,7 @@ import type {
   RouteStop,
   Vehicle,
 } from '../types';
+import { toMinutes } from '../labels';
 
 // ───────────── 시드 (§5: 운반 회사마다 차량 2~3대, 용량 3,000~8,000kg) ─────────────
 // 회사 위치(company.lat/lng 흉내). 수거 지점 = 배출 회사 위치, 하차 = 처리 회사 위치.
@@ -60,14 +61,15 @@ interface StoredVehicle {
   plate: string;
   capacityKg: number;
   depot: LatLng;
+  shift: [string, string]; // §4e 근무 시간. 기본 09:00~18:00
 }
 
 const VEHICLES: StoredVehicle[] = [
-  { id: 5, transporterId: 20, plate: '12가3456', capacityKg: 5000, depot: { lat: 37.2402, lng: 126.9851 } },
-  { id: 6, transporterId: 20, plate: '34나5678', capacityKg: 3000, depot: { lat: 37.2431, lng: 126.9902 } },
-  { id: 7, transporterId: 20, plate: '56다9012', capacityKg: 8000, depot: { lat: 37.2378, lng: 126.9801 } },
-  { id: 8, transporterId: 21, plate: '78라3456', capacityKg: 4000, depot: { lat: 37.1553, lng: 127.0602 } },
-  { id: 9, transporterId: 21, plate: '90마7890', capacityKg: 6000, depot: { lat: 37.1581, lng: 127.0653 } },
+  { id: 5, transporterId: 20, plate: '12가3456', capacityKg: 5000, depot: { lat: 37.2402, lng: 126.9851 }, shift: ['09:00', '18:00'] },
+  { id: 6, transporterId: 20, plate: '34나5678', capacityKg: 3000, depot: { lat: 37.2431, lng: 126.9902 }, shift: ['08:00', '17:00'] },
+  { id: 7, transporterId: 20, plate: '56다9012', capacityKg: 8000, depot: { lat: 37.2378, lng: 126.9801 }, shift: ['09:00', '18:00'] },
+  { id: 8, transporterId: 21, plate: '78라3456', capacityKg: 4000, depot: { lat: 37.1553, lng: 127.0602 }, shift: ['09:00', '18:00'] },
+  { id: 9, transporterId: 21, plate: '90마7890', capacityKg: 6000, depot: { lat: 37.1581, lng: 127.0653 }, shift: ['10:00', '19:00'] },
 ];
 
 // ───────────── 저장소 ─────────────
@@ -213,30 +215,77 @@ function toVehicle(v: StoredVehicle): Vehicle {
     plate: v.plate,
     capacityKg: v.capacityKg,
     depot: v.depot,
+    shiftStart: v.shift[0],
+    shiftEnd: v.shift[1],
   };
+}
+
+// ───────────── 시간 계산 (§4e: 차량 근무 시작에 차고 출발 → 도착 → 대기 → 상차 → 출발) ─────────────
+interface Schedule {
+  stops: Array<{ arrival: number; serviceStart: number; departure: number }>; // 자정부터 분
+  violation: string | null; // 처음 어긴 곳의 안내. null이면 시간창을 모두 지킨다
+}
+
+function hhmm(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+}
+
+function travelMinutes(a: LatLng, b: LatLng): number {
+  return Math.round(meters(a, b) / SPEED_MPS / 60);
+}
+
+function scheduleOf(v: StoredVehicle, ids: number[], end: LatLng, ms: Map<number, MockStoredManifest>): Schedule {
+  let now = toMinutes(v.shift[0]);
+  let here = v.depot;
+  let violation: string | null = null;
+  const stops = ids.map((id, i) => {
+    const m = ms.get(id)!;
+    const { window, serviceMinutes } = mockManifestStore.pickupOf(m);
+    const p = locOf(m.emitterId);
+    const arrival = now + travelMinutes(here, p);
+    const late = arrival - toMinutes(window.close);
+    if (late > 0 && violation === null) {
+      const name = mockManifestStore.companyIdName(m.emitterId).name;
+      violation = `${i + 1}번째 정지점 ${name}(#${id})에 ${late}분 늦습니다. 도착 ${hhmm(arrival)}, 마감 ${window.close}.`;
+    }
+    const serviceStart = Math.max(arrival, toMinutes(window.open));
+    now = serviceStart + serviceMinutes;
+    here = p;
+    return { arrival, serviceStart, departure: now };
+  });
+  if (ids.length > 0 && violation === null) {
+    const endArrival = now + travelMinutes(here, end);
+    const late = endArrival - toMinutes(v.shift[1]);
+    if (late > 0)
+      violation = `처리시설에 ${late}분 늦습니다. 도착 ${hhmm(endArrival)}, 차량 근무 종료 ${v.shift[1]}.`;
+  }
+  return { stops, violation };
 }
 
 function toDispatch(d: StoredDispatch, ms: Map<number, MockStoredManifest>): Dispatch {
   const v = vehicleOr404(d.vehicleId);
   const end = locOf(d.processorId);
-  // eta(§4d-3): 운행일 09:00(KST) 차고 출발, 30km/h, 상차 시간 없음, 분 단위 반올림
-  const departure = new Date(`${d.date}T09:00:00+09:00`).getTime();
-  let driven = 0;
-  let prev = v.depot;
+  const schedule = scheduleOf(v, d.stopIds, end, ms);
+  const midnight = new Date(`${d.date}T00:00:00+09:00`).getTime();
+  const at = (min: number) => kstIso(midnight + min * 60_000);
   const stops: RouteStop[] = d.stopIds.map((mid, i) => {
-    const m = ms.get(mid);
-    const emitterId = m?.emitterId ?? 0;
+    const m = ms.get(mid)!;
+    const emitterId = m.emitterId;
     const p = locOf(emitterId);
-    driven += meters(prev, p);
-    prev = p;
+    const t = schedule.stops[i];
     return {
       seq: i + 1,
       manifestId: mid,
       emitter: mockManifestStore.companyIdName(emitterId),
       lat: p.lat,
       lng: p.lng,
-      declaredKg: m?.declaredKg ?? 0,
-      eta: kstIso(departure + Math.round(driven / SPEED_MPS / 60) * 60_000),
+      declaredKg: m.declaredKg,
+      eta: at(t.serviceStart),
+      arrival: at(t.arrival),
+      serviceStart: at(t.serviceStart),
+      departure: at(t.departure),
+      window: mockManifestStore.pickupOf(m).window,
+      waitMinutes: t.serviceStart - t.arrival,
     };
   });
   return {
@@ -272,8 +321,14 @@ function orderMeters(depot: LatLng, ids: number[], end: LatLng, ms: Map<number, 
   return routeMeters(depot, ids.map((id) => locOf(ms.get(id)!.emitterId)), end);
 }
 
-// 끝점(처리시설)이 고정된 열린 경로의 2-opt
-function twoOpt(depot: LatLng, ids: number[], end: LatLng, ms: Map<number, MockStoredManifest>): number[] {
+// 끝점(처리시설)이 고정된 열린 경로의 2-opt. ok를 통과하는 순서만 받아들인다.
+function twoOpt(
+  depot: LatLng,
+  ids: number[],
+  end: LatLng,
+  ms: Map<number, MockStoredManifest>,
+  ok: (ids: number[]) => boolean,
+): number[] {
   let best = ids.slice();
   let bestLen = orderMeters(depot, best, end, ms);
   let improved = true;
@@ -283,7 +338,7 @@ function twoOpt(depot: LatLng, ids: number[], end: LatLng, ms: Map<number, MockS
       for (let k = i + 1; k < best.length; k++) {
         const cand = [...best.slice(0, i), ...best.slice(i, k + 1).reverse(), ...best.slice(k + 1)];
         const len = orderMeters(depot, cand, end, ms);
-        if (len + 1e-6 < bestLen) {
+        if (len + 1e-6 < bestLen && ok(cand)) {
           best = cand;
           bestLen = len;
           improved = true;
@@ -294,19 +349,83 @@ function twoOpt(depot: LatLng, ids: number[], end: LatLng, ms: Map<number, MockS
   return best;
 }
 
-// seq가 null이면 거리 증가가 가장 적은 위치(cheapest insertion)
-function cheapestInsert(depot: LatLng, ids: number[], newId: number, end: LatLng, ms: Map<number, MockStoredManifest>): number[] {
-  let best: number[] = [...ids, newId];
+// seq가 null이면 시간창을 지키는 위치 중 거리 증가가 가장 적은 곳(cheapest insertion). 없으면 null(§4e).
+function cheapestInsert(
+  v: StoredVehicle,
+  ids: number[],
+  newId: number,
+  end: LatLng,
+  ms: Map<number, MockStoredManifest>,
+): number[] | null {
+  let best: number[] | null = null;
   let bestLen = Infinity;
   for (let pos = 0; pos <= ids.length; pos++) {
     const cand = [...ids.slice(0, pos), newId, ...ids.slice(pos)];
-    const len = orderMeters(depot, cand, end, ms);
-    if (len < bestLen) {
+    const len = orderMeters(v.depot, cand, end, ms);
+    if (len < bestLen && scheduleOf(v, cand, end, ms).violation === null) {
       best = cand;
       bestLen = len;
     }
   }
   return best;
+}
+
+interface BuiltPlan {
+  routes: Array<{ vehicle: StoredVehicle; stopIds: number[] }>;
+  savingsOnly: number;
+  total: number;
+  left: number[]; // 싣지 못한 인계서 id
+}
+
+// 큰 차량부터 용량(과 시간창)이 허용하는 만큼 담고 2-opt로 다듬는다. timeWindows=false면 시간을 보지 않는다.
+function buildPlan(
+  vehicles: StoredVehicle[],
+  ids: number[],
+  end: LatLng,
+  ms: Map<number, MockStoredManifest>,
+  timeWindows: boolean,
+): BuiltPlan {
+  const pool = new Set(ids);
+  const plan: BuiltPlan = { routes: [], savingsOnly: 0, total: 0, left: [] };
+  for (const v of [...vehicles].sort((a, b) => b.capacityKg - a.capacityKg)) {
+    const ok = (route: number[]) => !timeWindows || scheduleOf(v, route, end, ms).violation === null;
+    const route: number[] = [];
+    let load = 0;
+    for (;;) {
+      const here = route.length === 0 ? v.depot : locOf(ms.get(route[route.length - 1])!.emitterId);
+      let pick: number | null = null;
+      let pickCost = Infinity;
+      for (const id of pool) {
+        const m = ms.get(id)!;
+        if (load + m.declaredKg > v.capacityKg) continue;
+        const cand = [...route, id];
+        // 시간창이 있으면 가까워도 오래 기다려야 하는 곳은 뒤로 미룬다
+        const cost = timeWindows
+          ? scheduleOf(v, cand, end, ms).stops[route.length].serviceStart
+          : meters(here, locOf(m.emitterId));
+        if (cost < pickCost && ok(cand)) {
+          pick = id;
+          pickCost = cost;
+        }
+      }
+      if (pick === null) break;
+      route.push(pick);
+      pool.delete(pick);
+      load += ms.get(pick)!.declaredKg;
+    }
+    if (route.length === 0) continue;
+    const improved = twoOpt(v.depot, route, end, ms, ok);
+    plan.savingsOnly += orderMeters(v.depot, route, end, ms);
+    plan.total += orderMeters(v.depot, improved, end, ms);
+    plan.routes.push({ vehicle: v, stopIds: improved });
+  }
+  plan.left = [...pool].sort((a, b) => a - b);
+  return plan;
+}
+
+// §4e: 수거 희망일이 없거나 운행 날짜와 같은 것만 대상
+function matchesDate(m: MockStoredManifest, date: string): boolean {
+  return m.pickupDate === null || m.pickupDate === date;
 }
 
 // ───────────── API 흉내 ─────────────
@@ -342,15 +461,17 @@ export const dispatchMock = {
   },
 
   // §4b-1: REQUESTED이면서 어느 dispatch에도 없는 건. 운반자도 볼 수 있다(당사자 제한 없음).
-  listUnassigned(processorId?: number): Promise<ManifestSummary[]> {
+  listUnassigned(processorId?: number, date?: string): Promise<ManifestSummary[]> {
     return delay(() => {
       const u = currentUser();
       requireBoardRole(u);
+      if (date !== undefined && !isDate(date)) fail(400, 'INVALID_INPUT', 'date는 YYYY-MM-DD 형식입니다.');
       const taken = dispatchedIds(loadDb());
       return mockManifestStore
         .load()
         .manifests.filter((m) => m.status === 'REQUESTED' && !taken.has(m.id))
         .filter((m) => processorId === undefined || m.processorId === processorId)
+        .filter((m) => date === undefined || matchesDate(m, date))
         .sort((a, b) => a.id - b.id)
         .map(mockManifestStore.toSummary);
     });
@@ -378,65 +499,46 @@ export const dispatchMock = {
       const remaining = db.dispatches.filter((d) => !replaced.has(d.id));
       const taken = new Set(remaining.flatMap((d) => d.stopIds));
       const candidates = [...ms.values()].filter(
-        (m) => m.status === 'REQUESTED' && m.processorId === body.processorId && !taken.has(m.id),
+        (m) =>
+          m.status === 'REQUESTED' &&
+          m.processorId === body.processorId &&
+          !taken.has(m.id) &&
+          matchesDate(m, body.date),
       );
       if (candidates.length === 0) fail(409, 'NOTHING_TO_DISPATCH', '자동 배차할 수거 요청이 없습니다.');
 
       const end = locOf(body.processorId);
-      const pool = new Set(candidates.map((m) => m.id));
-      const created: StoredDispatch[] = [];
-      let savingsOnly = 0;
-      let total = 0;
-      // 큰 차량부터: 차고에서 최근접 이웃으로 용량이 찰 때까지 → 2-opt
-      for (const v of [...targets].sort((a, b) => b.capacityKg - a.capacityKg)) {
-        const route: number[] = [];
-        let load = 0;
-        let here = v.depot;
-        for (;;) {
-          let pick: number | null = null;
-          let pickDist = Infinity;
-          for (const id of pool) {
-            const m = ms.get(id)!;
-            if (load + m.declaredKg > v.capacityKg) continue;
-            const dd = meters(here, locOf(m.emitterId));
-            if (dd < pickDist) {
-              pick = id;
-              pickDist = dd;
-            }
-          }
-          if (pick === null) break;
-          route.push(pick);
-          pool.delete(pick);
-          load += ms.get(pick)!.declaredKg;
-          here = locOf(ms.get(pick)!.emitterId);
-        }
-        if (route.length === 0) continue;
-        savingsOnly += orderMeters(v.depot, route, end, ms);
-        const improved = twoOpt(v.depot, route, end, ms);
-        total += orderMeters(v.depot, improved, end, ms);
-        created.push({
+      const ids = candidates.map((m) => m.id);
+      const timeWindows = body.timeWindows ?? true;
+      const plan = buildPlan(targets, ids, end, ms, timeWindows);
+      // 시간 제약의 비용: 같은 입력을 시간창 없이 한 번 더 돌린다
+      const withoutTw = timeWindows ? buildPlan(targets, ids, end, ms, false) : plan;
+      const created: StoredDispatch[] = plan.routes
+        .sort((a, b) => a.vehicle.id - b.vehicle.id) // 실제처럼 차량 순
+        .map((r) => ({
           id: db.seq++,
           date: body.date,
           status: 'PLANNED',
           version: 0,
-          vehicleId: v.id,
+          vehicleId: r.vehicle.id,
           processorId: body.processorId,
-          stopIds: improved,
-        });
-      }
-
-      created.sort((a, b) => a.vehicleId - b.vehicleId); // 실제처럼 차량 순
+          stopIds: r.stopIds,
+        }));
       db.dispatches = [...remaining, ...created];
       saveDb(db);
+      const dispatches = created.map((d) => toDispatch(d, ms));
       return {
         date: body.date,
-        dispatches: created.map((d) => toDispatch(d, ms)),
-        unassigned: [...pool].sort((a, b) => a - b),
+        dispatches,
+        unassigned: plan.left,
         stats: {
-          totalMeters: Math.round(total),
+          totalMeters: Math.round(plan.total),
           vehicleCount: created.length,
           elapsedMs: Math.max(1, Math.round(performance.now() - started)),
-          savingsOnlyMeters: Math.round(savingsOnly),
+          savingsOnlyMeters: Math.round(plan.savingsOnly),
+          vehicleCountWithoutTw: withoutTw.routes.length,
+          totalMetersWithoutTw: Math.round(withoutTw.total),
+          waitMinutes: dispatches.flatMap((d) => d.stops).reduce((sum, x) => sum + x.waitMinutes, 0),
         },
       };
     });
@@ -468,7 +570,7 @@ export const dispatchMock = {
     });
   },
 
-  // 검사 순서(§4c-2): 404 → 403 → 400 → 409(상태·중복·용량) → 409 CONCURRENT_MODIFICATION.
+  // 검사 순서(§4c-2): 404 → 403 → 400 → 409(상태·중복·용량·시간창) → 409 CONCURRENT_MODIFICATION.
   // 404는 경로의 배차 id만이고, 본문의 없는 manifestId는 400이다(§4d-1).
   addStop(id: number, body: AddStopRequest): Promise<Dispatch> {
     return delay(() => {
@@ -492,11 +594,17 @@ export const dispatchMock = {
       const kg = totalKg(d.stopIds, ms) + m.declaredKg;
       if (kg > v.capacityKg)
         fail(409, 'CAPACITY_EXCEEDED', `용량 초과: ${kg.toLocaleString()}kg > ${v.capacityKg.toLocaleString()}kg`);
-      if (body.version !== d.version) fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 배차를 변경했습니다.');
-      d.stopIds =
+      const end = locOf(d.processorId);
+      const next =
         body.seq === null
-          ? cheapestInsert(v.depot, d.stopIds, m.id, locOf(d.processorId), ms)
+          ? cheapestInsert(v, d.stopIds, m.id, end, ms)
           : [...d.stopIds.slice(0, body.seq - 1), m.id, ...d.stopIds.slice(body.seq - 1)];
+      if (next === null)
+        fail(409, 'TIME_WINDOW_VIOLATION', `인계서 #${m.id}를 시간창을 지키면서 끼울 위치가 이 배차에 없습니다.`);
+      const { violation } = scheduleOf(v, next, end, ms);
+      if (violation !== null) fail(409, 'TIME_WINDOW_VIOLATION', violation);
+      if (body.version !== d.version) fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 배차를 변경했습니다.');
+      d.stopIds = next;
       d.version += 1;
       saveDb(db);
       return toDispatch(d, ms);

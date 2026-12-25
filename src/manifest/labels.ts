@@ -1,4 +1,4 @@
-import type { CompanyRole, ManifestStatus, UserRole } from './types';
+import type { CompanyRole, ManifestStatus, TimeWindow, UserRole } from './types';
 
 export const STATUS_LABEL: Record<ManifestStatus, string> = {
   REQUESTED: '수거 요청',
@@ -58,6 +58,15 @@ export function formatDateTime(iso: string | null | undefined): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+// W4 §4e 수거 희망일·시간창
+export function formatPickupDate(date: string | null | undefined): string {
+  return date ? date.replaceAll('-', '. ') + '.' : '날짜 무관';
+}
+
+export function formatWindow(w: TimeWindow | null | undefined): string {
+  return w ? `${w.open.slice(0, 5)}~${w.close.slice(0, 5)}` : '-';
 }
 
 // 계약 형식(ISO-8601 + 오프셋, 예: 2026-12-25T10:00:00+09:00)으로 변환
