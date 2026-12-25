@@ -41,6 +41,8 @@ export function VehicleCard({
   const editable = dispatch?.status === 'PLANNED';
   const arrival = dispatch?.processorArrival ?? null;
   const arrivalLate = dispatch && arrival ? processorLateMinutes(arrival, dispatch.date, vehicle.shiftEnd) : 0;
+  // 시간창을 끄고 짠 배차도 시각은 실제 시간창으로 잰다. 넣기는 경로 전체를 검사하므로(§4f-6) 이미 늦으면 거의 거절된다
+  const hasLate = dispatch ? arrivalLate > 0 || dispatch.stops.some((s) => lateMinutes(s, dispatch.date) > 0) : false;
 
   return (
     <section
@@ -101,6 +103,12 @@ export function VehicleCard({
       </header>
 
       <div className="flex-1 p-3">
+        {editable && hasLate && (
+          <p role="note" className="mb-2 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+            시간창이나 근무 시간을 넘긴 배차입니다. 늦는 곳이 남아 있으면 새로 넣기가 거절될 수 있습니다. 정지점을 빼거나
+            시간창을 켜고 다시 자동 배차하세요.
+          </p>
+        )}
         {!dispatch ? (
           <div className="text-center py-6 space-y-3">
             <p className="text-sm text-gray-400">이 날짜에 배차가 없습니다.</p>

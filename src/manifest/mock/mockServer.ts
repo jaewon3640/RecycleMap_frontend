@@ -564,15 +564,18 @@ export const mockServer = {
         windowClose: body.windowClose ?? null,
         serviceMinutes: body.serviceMinutes ?? null,
       };
-      if (pickup.pickupDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(pickup.pickupDate))
-        fail(400, 'INVALID_INPUT', 'pickupDate는 YYYY-MM-DD 형식입니다.');
-      if ([pickup.windowOpen, pickup.windowClose].some((t) => t !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))
-        fail(400, 'INVALID_INPUT', '수거 가능 시간은 HH:mm 형식입니다.');
-      if (pickup.serviceMinutes !== null && !(Number.isInteger(pickup.serviceMinutes) && pickup.serviceMinutes > 0))
-        fail(400, 'INVALID_INPUT', '상차 시간은 1분 이상의 정수입니다.');
+      // 실제 백엔드는 날짜·시각 형식 오류를 본문을 읽는 단계에서 거른다
+      if (
+        (pickup.pickupDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(pickup.pickupDate)) ||
+        [pickup.windowOpen, pickup.windowClose].some((t) => t !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t))
+      )
+        fail(400, 'MALFORMED_REQUEST', '요청 본문을 읽을 수 없습니다.');
+      const service = pickup.serviceMinutes;
+      if (service !== null && !(Number.isInteger(service) && service >= 1 && service <= 1440))
+        fail(400, 'INVALID_INPUT', 'serviceMinutes 는 1 이상 1440 이하의 정수입니다.');
       const { window } = effectivePickup(u.company.id, pickup);
       if (window.open >= window.close)
-        fail(400, 'INVALID_INPUT', `수거 가능 시간의 시작(${window.open})은 끝(${window.close})보다 빨라야 합니다.`);
+        fail(400, 'INVALID_INPUT', `시간창 ${window.open} ~ ${window.close} 은(는) 시작이 끝보다 빨라야 합니다 (빈 쪽은 회사 기본값).`);
       const db = loadDb();
       const at = toOffsetIso(new Date());
       const m: StoredManifest = {

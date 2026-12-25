@@ -170,6 +170,7 @@ export function ManifestRequestForm({ onCreated, onCancel }: ManifestRequestForm
             id="serviceMinutes"
             type="number"
             min="1"
+            max="1440"
             step="1"
             inputMode="numeric"
             value={serviceMinutes}

@@ -246,8 +246,7 @@ function scheduleOf(v: StoredVehicle, ids: number[], end: LatLng, ms: Map<number
     const arrival = now + travelMinutes(here, p);
     const late = arrival - toMinutes(window.close);
     if (late > 0 && violation === null) {
-      const name = mockManifestStore.companyIdName(m.emitterId).name;
-      violation = `${i + 1}번째 정지점 ${name}(#${id})에 ${late}분 늦습니다. 도착 ${hhmm(arrival)}, 마감 ${window.close}.`;
+      violation = `정지점 seq ${i + 1} (인계서 ${id}) 도착 ${hhmm(arrival)} 이 시간창 마감 ${window.close} 보다 ${late}분 늦습니다.`;
     }
     const serviceStart = Math.max(arrival, toMinutes(window.open));
     now = serviceStart + serviceMinutes;
@@ -258,7 +257,7 @@ function scheduleOf(v: StoredVehicle, ids: number[], end: LatLng, ms: Map<number
   if (endArrival !== null && violation === null) {
     const late = endArrival - toMinutes(v.shift[1]);
     if (late > 0)
-      violation = `처리시설에 ${late}분 늦습니다. 도착 ${hhmm(endArrival)}, 차량 근무 종료 ${v.shift[1]}.`;
+      violation = `처리시설 도착 ${hhmm(endArrival)} 이 차량 근무 종료 ${v.shift[1]} 보다 ${late}분 늦습니다.`;
   }
   return { stops, endArrival, violation };
 }
@@ -593,7 +592,7 @@ export const dispatchMock = {
       if (m.processorId !== d.processorId)
         fail(400, 'INVALID_INPUT', '이 배차의 처리 회사와 인계서의 처리 회사가 다릅니다.');
       if (!matchesDate(m, d.date))
-        fail(400, 'INVALID_INPUT', `인계서 #${m.id}의 수거 희망일(${m.pickupDate})이 배차 날짜(${d.date})와 다릅니다.`); // §4f-7
+        fail(400, 'INVALID_INPUT', `인계서의 수거 희망일 ${m.pickupDate} 이 배차 운행일 ${d.date} 과 다릅니다.`); // §4f-7
       if (d.status !== 'PLANNED') fail(409, 'ILLEGAL_TRANSITION', `${d.status} 배차는 수정할 수 없습니다.`);
       if (m.status !== 'REQUESTED') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 인계서는 배차할 수 없습니다.`);
       if (dispatchedIds(db).has(m.id)) fail(409, 'ALREADY_DISPATCHED', `인계서 #${m.id}는 이미 다른 배차에 들어 있습니다.`);
@@ -606,7 +605,7 @@ export const dispatchMock = {
           ? cheapestInsert(v, d.stopIds, m.id, end, ms)
           : [...d.stopIds.slice(0, body.seq - 1), m.id, ...d.stopIds.slice(body.seq - 1)];
       if (next === null)
-        fail(409, 'TIME_WINDOW_VIOLATION', `인계서 #${m.id}를 시간창을 지키면서 끼울 위치가 이 배차에 없습니다.`);
+        fail(409, 'TIME_WINDOW_VIOLATION', `인계서 ${m.id} 를 시간창 · 근무 시간을 지키며 넣을 자리가 없습니다.`);
       const { violation } = scheduleOf(v, next, end, ms);
       if (violation !== null) fail(409, 'TIME_WINDOW_VIOLATION', violation);
       if (body.version !== d.version) fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 배차를 변경했습니다.');
