@@ -20,18 +20,26 @@ import { describeConfirmError, describeDispatchError, formatKm, routeColor, toda
 import { VehicleCard } from './VehicleCard';
 import { RouteMap, type RouteLine } from './RouteMap';
 
+// 사용자가 고른 날짜·처리 회사. 다른 화면에 갔다 와도 유지되도록 App이 들고 있는다. 고르지 않았으면 비어 있다.
+export interface BoardSelection {
+  date?: string;
+  processorId?: number;
+}
+
 interface DispatchBoardProps {
   user: ManifestUser;
+  selection: BoardSelection;
+  onSelectionChange: (selection: BoardSelection) => void;
   onOpenManifest: (id: number) => void;
 }
 
 // 배차 보드 (날짜 × 차량). ADMIN은 전체 차량, 운반자는 자기 회사 차량만(서버가 걸러 준다).
 // 권한 규칙은 서버가 판단하고, 화면은 역할로 버튼만 숨긴다(자동 배차·확정 = ADMIN).
-export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
+export function DispatchBoard({ user, selection, onSelectionChange, onOpenManifest }: DispatchBoardProps) {
   const isAdmin = user.role === 'ADMIN';
-  const [date, setDate] = useState(todayString);
+  const [date, setDate] = useState(() => selection.date ?? todayString());
   const [processors, setProcessors] = useState<Company[]>([]);
-  const [processorId, setProcessorId] = useState<number | null>(null);
+  const [processorId, setProcessorId] = useState<number | null>(selection.processorId ?? null);
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [dispatches, setDispatches] = useState<Dispatch[]>([]);
@@ -86,6 +94,21 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  // 조회 중에는 수정 버튼도 막는다. 조회 응답이 늦게 와서 방금 수정한 결과를 덮지 않게 한다.
+  const locked = busy || loading;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+
+  // 창이 다시 보이면 자동으로 다시 불러온다. 이미 조회·수정 중이면 건너뛴다.
+  // focus는 확정 확인창을 닫을 때도 올 수 있어 visibilitychange만 듣는다.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !lockedRef.current) load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [load]);
 
   // 날짜가 바뀌면 이전 날짜의 결과·선택은 버린다
@@ -193,7 +216,11 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
           <input
             type="date"
             value={date}
-            onChange={(e) => e.target.value && setDate(e.target.value)}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              setDate(e.target.value);
+              onSelectionChange({ ...selection, date: e.target.value });
+            }}
             className="px-3 py-2 border-2 border-gray-200 rounded-xl focus:border-green-500 outline-none"
           />
         </label>
@@ -201,7 +228,11 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
           <span className="block font-medium text-gray-700 mb-1">처리 회사 (하차지)</span>
           <select
             value={processorId ?? ''}
-            onChange={(e) => setProcessorId(e.target.value ? Number(e.target.value) : null)}
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              setProcessorId(id);
+              onSelectionChange({ ...selection, processorId: id });
+            }}
             className="px-3 py-2 border-2 border-gray-200 rounded-xl focus:border-green-500 outline-none bg-white"
           >
             {processors.map((p) => (
@@ -259,7 +290,7 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
             </div>
             <button
               onClick={runPlan}
-              disabled={busy || processorId === null || planVehicleIds?.length === 0}
+              disabled={locked || processorId === null || planVehicleIds?.length === 0}
               className="ml-auto inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold rounded-xl shadow hover:shadow-lg disabled:opacity-50"
             >
               <Play className="w-4 h-4" />
@@ -349,7 +380,7 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
                   color={routeColor(v.id, vehicleIds)}
                   isAdmin={isAdmin}
                   selected={d !== null && selectedId === d.id}
-                  busy={busy}
+                  busy={locked}
                   processorName={processorName}
                   onSelect={() => d && setSelectedId((cur) => (cur === d.id ? null : d.id))}
                   onCreate={() =>
@@ -454,7 +485,7 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
                             ))}
                         </select>
                         <button
-                          disabled={busy || !target}
+                          disabled={locked || !target}
                           onClick={() =>
                             target &&
                             run(

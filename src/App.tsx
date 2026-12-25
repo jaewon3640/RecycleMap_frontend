@@ -14,7 +14,7 @@ import { ManifestDetailView } from "./manifest/components/ManifestDetailView";
 import { clearManifestUser, loadManifestUser } from "./manifest/session";
 import type { ManifestUser } from "./manifest/types";
 // 배차(W4) 화면
-import { DispatchBoard } from "./dispatch/components/DispatchBoard";
+import { DispatchBoard, type BoardSelection } from "./dispatch/components/DispatchBoard";
 
 export type ViewType =
   | "login"
@@ -44,6 +44,8 @@ function App() {
   const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
   // 인계서 상세에서 뒤로 갈 화면(목록 또는 배차 보드)
   const [detailBack, setDetailBack] = useState<"manifest-list" | "dispatch-board">("manifest-list");
+  // 배차 보드에서 고른 날짜·처리 회사(다른 화면에 갔다 와도 유지, 계정이 바뀌면 초기화)
+  const [boardSelection, setBoardSelection] = useState<BoardSelection>({});
   const openManifest = (id: number, from: "manifest-list" | "dispatch-board") => {
     setSelectedManifestId(id);
     setDetailBack(from);
@@ -54,6 +56,7 @@ function App() {
     setManifestUser(user);
     setManifestFilter(ROLE_HOME[user.role].defaultFilter);
     setSelectedManifestId(null);
+    setBoardSelection({});
     setManifestEpoch((n) => n + 1);
     setCurrentView("manifest-list");
   };
@@ -164,7 +167,12 @@ function App() {
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
         >
-          <DispatchBoard user={manifestUser} onOpenManifest={(id) => openManifest(id, "dispatch-board")} />
+          <DispatchBoard
+            user={manifestUser}
+            selection={boardSelection}
+            onSelectionChange={setBoardSelection}
+            onOpenManifest={(id) => openManifest(id, "dispatch-board")}
+          />
         </ManifestLayout>
       )}
 

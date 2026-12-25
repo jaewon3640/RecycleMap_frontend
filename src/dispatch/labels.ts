@@ -92,6 +92,8 @@ export function describeDispatchError(err: unknown): ErrorView {
   if (status === 404) {
     return { tone: 'error', title: '찾을 수 없습니다', message: message ?? '없는 항목입니다.', needsReload: true };
   }
+  // 낡은 보드에서 이미 빠진 정지점을 빼면 409보다 400이 먼저 온다(§4c-2) → 400에도 다시 불러오기를 붙인다.
+  if (status === 400 || code === 'INVALID_INPUT') return { ...describeError(err), needsReload: true };
   return describeError(err);
 }
 
