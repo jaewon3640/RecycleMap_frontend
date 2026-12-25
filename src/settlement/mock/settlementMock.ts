@@ -13,6 +13,8 @@ import {
 import { currentPeriod, kstDate, shiftPeriod } from '../labels';
 import type {
   AdjustmentRequest,
+  BalanceHistoryParams,
+  BalanceHistoryPoint,
   BalanceSource,
   CompanyBalance,
   CreateUnitPriceRequest,
@@ -189,6 +191,13 @@ function settle(db: SettlementDb, period: string, at: string): Omit<RunResult, '
 
 function balanceOf(db: SettlementDb, companyId: number): number {
   return db.ledger.filter((l) => l.companyId === companyId).reduce((s, l) => s + l.amount, 0);
+}
+
+// 그 달 말까지의 누적 잔액. 요약의 closingBalance와 월별 추이가 같은 값을 쓴다.
+function closingBalanceOf(db: SettlementDb, companyId: number, period: string): number {
+  return db.ledger
+    .filter((l) => l.companyId === companyId && l.period <= period)
+    .reduce((s, l) => s + l.amount, 0);
 }
 
 // ───────────── 시드: 단가, 지난 4개월 정산, 일부 지급·입금 ─────────────
@@ -499,6 +508,23 @@ export const settlementMock = {
     });
   },
 
+  // 원장이 없는 달도 빼지 않고 from~to의 모든 달을 오래된 순서로 준다
+  balanceHistory({ companyId, from, to }: BalanceHistoryParams): Promise<BalanceHistoryPoint[]> {
+    return delay(() => {
+      const u = currentUser();
+      const id = u.role === 'ADMIN' ? companyId : u.company!.id;
+      requirePeriod(from);
+      requirePeriod(to);
+      if (from > to) fail(400, 'INVALID_INPUT', 'from은 to보다 늦을 수 없습니다.');
+      if (!mockManifestStore.companies.some((c) => c.id === id)) fail(400, 'INVALID_INPUT', '회사를 선택하세요.');
+      const db = loadDb();
+      const points: BalanceHistoryPoint[] = [];
+      for (let p = from; p <= to; p = shiftPeriod(p, 1))
+        points.push({ period: p, closingBalance: closingBalanceOf(db, id!, p) });
+      return points;
+    });
+  },
+
   summary(period: string): Promise<SettlementSummary> {
     return delay(() => {
       requireAdmin();
@@ -524,6 +550,7 @@ export const settlementMock = {
             received: sum('RECEIPT'),
             adjust: sum('ADJUST'),
             balance: mine.reduce((s, l) => s + l.amount, 0), // 이 기간 행만의 합
+            closingBalance: closingBalanceOf(db, id, period),
           };
         });
       const charge = rows.reduce((s, r) => s + r.charge, 0);

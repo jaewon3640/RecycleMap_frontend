@@ -218,7 +218,8 @@ function SummaryTable({ rows, onOpenLedger }: { rows: SummaryRow[]; onOpenLedger
               <th className="font-medium py-2 px-3">지급</th>
               <th className="font-medium py-2 px-3">입금</th>
               <th className="font-medium py-2 px-3">조정</th>
-              <th className="font-medium py-2 pl-3">잔액</th>
+              <th className="font-medium py-2 px-3">이 달 합계</th>
+              <th className="font-medium py-2 pl-3">누적 잔액</th>
             </tr>
           </thead>
           <tbody>
@@ -236,15 +237,21 @@ function SummaryTable({ rows, onOpenLedger }: { rows: SummaryRow[]; onOpenLedger
                     {v === 0 ? <span className="text-gray-400">-</span> : <Amount value={v} />}
                   </td>
                 ))}
-                <td className="pl-3 font-bold">
+                <td className="px-3">
                   <Amount value={r.balance} />
+                </td>
+                <td className="pl-3 font-bold">
+                  <Amount value={r.closingBalance} />
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-gray-500">{SIGN_HINT} 회사 이름을 누르면 이 기간의 원장을 봅니다.</p>
+      <p className="text-xs text-gray-500">
+        이 달 합계는 이 기간의 원장만 더한 값이고, 누적 잔액은 지난 기간에서 넘어온 금액까지 더한 값입니다. {SIGN_HINT} 회사
+        이름을 누르면 이 기간의 원장을 봅니다.
+      </p>
     </>
   );
 }

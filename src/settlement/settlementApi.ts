@@ -6,6 +6,8 @@ import { USE_MOCK } from '../manifest/manifestApi';
 import { settlementMock } from './mock/settlementMock';
 import type {
   AdjustmentRequest,
+  BalanceHistoryParams,
+  BalanceHistoryPoint,
   CompanyBalance,
   CreateUnitPriceRequest,
   LedgerPage,
@@ -66,6 +68,12 @@ export async function listBalances(companyId?: number): Promise<CompanyBalance[]
   return data ?? [];
 }
 
+export async function listBalanceHistory(params: BalanceHistoryParams): Promise<BalanceHistoryPoint[]> {
+  if (USE_MOCK) return settlementMock.balanceHistory(params);
+  const { data } = await api.get<BalanceHistoryPoint[]>('/api/settlements/balances/history', { params });
+  return data ?? [];
+}
+
 export async function getSummary(period: string): Promise<SettlementSummary> {
   if (USE_MOCK) return settlementMock.summary(period);
   const { data } = await api.get<SettlementSummary>(`/api/settlements/${period}/summary`);
@@ -87,11 +95,11 @@ export async function sendReceipts(period: string, body: MoneyRequest, key: stri
   return data;
 }
 
-// 계약에 201 본문이 없어 payments와 같은 모양으로 본다. 본문이 비어 와도 화면이 깨지지 않게 채운다.
+// 201 본문은 지급과 같다 (§2b)
 export async function sendAdjustment(body: AdjustmentRequest, key: string): Promise<MoneyResponse> {
   if (USE_MOCK) return settlementMock.adjust(body, key);
-  const { data } = await api.post<Partial<MoneyResponse> | null>('/api/settlements/adjustments', body, withKey(key));
-  return { ledgerIds: data?.ledgerIds ?? [], replayed: data?.replayed ?? false };
+  const { data } = await api.post<MoneyResponse>('/api/settlements/adjustments', body, withKey(key));
+  return data;
 }
 
 // ───────────── 대사 ─────────────

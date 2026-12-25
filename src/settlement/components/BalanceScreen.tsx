@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { COMPANY_ROLE_LABEL, formatDateTime } from '../../manifest/labels';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
-import { listBalances, listLedger } from '../settlementApi';
-import type { CompanyBalance, LedgerEntry } from '../types';
+import { listBalanceHistory, listBalances } from '../settlementApi';
+import type { BalanceHistoryPoint, CompanyBalance } from '../types';
 import {
   PLUS_COLOR,
   SOURCE_LABEL,
@@ -14,36 +14,30 @@ import {
   formatAxisWon,
   formatPeriod,
   formatSigned,
-  kstDate,
   shiftPeriod,
 } from '../labels';
 import { Amount, Card, Empty, SECONDARY, SIGN_HINT, Spinner } from './shared';
 
-const TREND_PAGE_SIZE = 100;
-const TREND_MAX_PAGES = 10;
+const TREND_MONTHS = 12;
 
-export interface TrendPoint {
+interface TrendPoint {
   period: string;
-  change: number;
-  balance: number;
+  change: number | null; // 앞 달 값을 모르면 null
+  closingBalance: number;
 }
 
-// 월별 잔액 API가 없어서 원장으로 만든다. 현재 잔액에서 뒤 기간의 합을 빼며 거꾸로 가므로,
-// 원장이 길어 오래된 쪽을 다 받지 못해도(truncated) 최근 값은 맞다. 못 받은 달까지는 그리지 않는다.
-export function buildTrend(entries: LedgerEntry[], balance: number, truncated: boolean): TrendPoint[] {
-  if (entries.length === 0) return [];
-  const changes = new Map<string, number>();
-  entries.forEach((l) => changes.set(l.period, (changes.get(l.period) ?? 0) + l.amount));
-  const periods = [...changes.keys()].sort();
-  const oldest = entries.reduce((a, b) => (a.id < b.id ? a : b));
-  const first = truncated ? shiftPeriod(kstDate(oldest.createdAt).slice(0, 7), 1) : periods[0];
-  const newest = periods[periods.length - 1];
+// from은 첫 달의 변화를 구하는 기준으로만 쓰고 그리지 않는다.
+// 앞쪽의 0원인 달도 그린다: 거래가 없던 달인지, 모두 정산해 0원이 된 달인지 응답만으로는 알 수 없다.
+// 계약에 원장이 없는 달을 빼는지가 없어서, 빠진 달은 앞 달 잔액이 이어진 것으로 채운다.
+function buildTrend(history: BalanceHistoryPoint[], from: string, to: string): TrendPoint[] {
+  const byPeriod = new Map(history.map((h) => [h.period, h.closingBalance]));
   const points: TrendPoint[] = [];
-  let running = balance;
-  for (let p = newest > currentPeriod() ? newest : currentPeriod(); p >= first; p = shiftPeriod(p, -1)) {
-    const change = changes.get(p) ?? 0;
-    points.unshift({ period: p, change, balance: running });
-    running -= change;
+  let prev: number | null = null;
+  for (let p = from; p <= to; p = shiftPeriod(p, 1)) {
+    const closingBalance: number | null = byPeriod.get(p) ?? prev;
+    if (closingBalance === null) continue;
+    if (p > from) points.push({ period: p, change: prev === null ? null : closingBalance - prev, closingBalance });
+    prev = closingBalance;
   }
   return points;
 }
@@ -158,45 +152,35 @@ export function BalanceScreen({ isAdmin, companyId, onCompanyChange }: BalanceSc
 }
 
 function BalanceTrend({ target, isAdmin }: { target: CompanyBalance; isAdmin: boolean }) {
-  const [ledger, setLedger] = useState<{ entries: LedgerEntry[]; truncated: boolean } | null>(null);
+  const [points, setPoints] = useState<TrendPoint[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const requestSeq = useRef(0);
   const companyId = isAdmin ? target.company.id : undefined;
 
   useEffect(() => {
     const seq = ++requestSeq.current;
-    setLedger(null);
+    const to = currentPeriod();
+    const from = shiftPeriod(to, -TREND_MONTHS);
+    setPoints(null);
     setError(null);
-    (async () => {
-      const entries: LedgerEntry[] = [];
-      let cursor: string | null = null;
-      for (let i = 0; i < TREND_MAX_PAGES; i++) {
-        const page = await listLedger({ companyId, cursor, size: TREND_PAGE_SIZE });
-        if (seq !== requestSeq.current) return;
-        entries.push(...page.items);
-        cursor = page.nextCursor;
-        if (!cursor) break;
-      }
-      setLedger({ entries, truncated: cursor !== null });
-    })().catch((err) => {
-      if (seq === requestSeq.current) setError(err);
-    });
+    listBalanceHistory({ companyId, from, to })
+      .then((history) => {
+        if (seq === requestSeq.current) setPoints(buildTrend(history, from, to));
+      })
+      .catch((err) => {
+        if (seq === requestSeq.current) setError(err);
+      });
     return () => {
       requestSeq.current++; // 회사를 바꾸거나 화면을 떠나면 늦게 온 응답을 버린다
     };
-  }, [companyId, target]);
-
-  const points = useMemo(
-    () => (ledger ? buildTrend(ledger.entries, target.balance, ledger.truncated) : []),
-    [ledger, target.balance],
-  );
+  }, [companyId, target]); // target은 다시 불러올 때마다 새 객체라 추이도 함께 새로 받는다
 
   return (
     <Card title={`${target.company.name} 월별 잔액 추이`}>
       <ErrorNotice error={error} describe={describeSettlementError} />
-      {!ledger && !error && <Spinner />}
-      {ledger && points.length === 0 && <Empty>그릴 원장이 없습니다.</Empty>}
-      {points.length > 0 && (
+      {!points && !error && <Spinner />}
+      {points?.length === 0 && <Empty>최근 {TREND_MONTHS}개월의 잔액 기록이 없습니다.</Empty>}
+      {points && points.length > 0 && (
         <>
           <div className="h-64" role="img" aria-label="월별 잔액 선그래프. 같은 값이 아래 표에 있습니다.">
             <ResponsiveContainer width="100%" height="100%">
@@ -206,12 +190,12 @@ function BalanceTrend({ target, isAdmin }: { target: CompanyBalance; isAdmin: bo
                 <YAxis tickFormatter={formatAxisWon} width={64} tick={{ fontSize: 12, fill: '#666666' }} axisLine={false} tickLine={false} />
                 <Tooltip
                   labelFormatter={(p: string) => formatPeriod(p)}
-                  formatter={(v: number) => [formatSigned(v), '잔액']}
+                  formatter={(v: number) => [formatSigned(v), '누적 잔액']}
                   itemStyle={{ color: '#191919' }}
                 />
                 <ReferenceLine y={0} stroke="#999999" />
                 <Line
-                  dataKey="balance"
+                  dataKey="closingBalance"
                   stroke={PLUS_COLOR}
                   strokeWidth={2}
                   dot={{ r: 4, fill: PLUS_COLOR, stroke: '#ffffff', strokeWidth: 2 }}
@@ -235,10 +219,10 @@ function BalanceTrend({ target, isAdmin }: { target: CompanyBalance; isAdmin: bo
                   <tr key={p.period} className="border-b border-gray-50">
                     <th className="text-left font-normal py-1.5">{formatPeriod(p.period)}</th>
                     <td>
-                      <Amount value={p.change} />
+                      {p.change === null ? '-' : <Amount value={p.change} />}
                     </td>
                     <td className="font-bold">
-                      <Amount value={p.balance} />
+                      <Amount value={p.closingBalance} />
                     </td>
                   </tr>
                 ))}
@@ -248,8 +232,7 @@ function BalanceTrend({ target, isAdmin }: { target: CompanyBalance; isAdmin: bo
         </>
       )}
       <p className="text-xs text-gray-500">
-        지급·입금도 그 돈이 속한 정산 기간에 더했습니다. 실제로 보낸 날짜 기준이 아닙니다.
-        {ledger?.truncated && ' 원장이 많아 최근 기간만 그렸습니다.'}
+        최근 {TREND_MONTHS}개월의 월말 누적 잔액입니다. 지급·입금도 그 돈이 속한 정산 기간에 더했습니다. 실제로 보낸 날짜 기준이 아닙니다.
       </p>
     </Card>
   );
