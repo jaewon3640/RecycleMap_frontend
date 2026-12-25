@@ -28,7 +28,7 @@ interface TrendPoint {
 
 // from은 첫 달의 변화를 구하는 기준으로만 쓰고 그리지 않는다.
 // 앞쪽의 0원인 달도 그린다: 거래가 없던 달인지, 모두 정산해 0원이 된 달인지 응답만으로는 알 수 없다.
-// 계약에 원장이 없는 달을 빼는지가 없어서, 빠진 달은 앞 달 잔액이 이어진 것으로 채운다.
+// 서버가 모든 달을 채워 준다(§2c). 그래도 빠진 달이 있으면 앞 달 잔액이 이어진 것으로 본다.
 function buildTrend(history: BalanceHistoryPoint[], from: string, to: string): TrendPoint[] {
   const byPeriod = new Map(history.map((h) => [h.period, h.closingBalance]));
   const points: TrendPoint[] = [];

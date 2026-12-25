@@ -76,6 +76,7 @@ const REQUEST_LOG_KEY = 'mockSettlementRequests';
 
 const LATENCY_MS = 250;
 const RUN_MS = 900;
+const MAX_HISTORY_MONTHS = 24; // §2c
 
 function fail(status: number, code: SettlementErrorCode | ManifestErrorCode | 'UNAUTHORIZED', message: string): never {
   const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
@@ -508,7 +509,7 @@ export const settlementMock = {
     });
   },
 
-  // 원장이 없는 달도 빼지 않고 from~to의 모든 달을 오래된 순서로 준다
+  // §2c: from~to의 모든 달을 오래된 순서로 준다. 원장이 없는 달은 직전 누적 잔액, 첫 원장 전은 0이다
   balanceHistory({ companyId, from, to }: BalanceHistoryParams): Promise<BalanceHistoryPoint[]> {
     return delay(() => {
       const u = currentUser();
@@ -516,6 +517,8 @@ export const settlementMock = {
       requirePeriod(from);
       requirePeriod(to);
       if (from > to) fail(400, 'INVALID_INPUT', 'from은 to보다 늦을 수 없습니다.');
+      if (to >= shiftPeriod(from, MAX_HISTORY_MONTHS))
+        fail(400, 'INVALID_INPUT', `기간은 최대 ${MAX_HISTORY_MONTHS}개월까지 조회할 수 있습니다.`);
       if (!mockManifestStore.companies.some((c) => c.id === id)) fail(400, 'INVALID_INPUT', '회사를 선택하세요.');
       const db = loadDb();
       const points: BalanceHistoryPoint[] = [];
@@ -532,7 +535,9 @@ export const settlementMock = {
       const db = loadDb();
       const manifests = new Map(mockManifestStore.load().manifests.map((m) => [m.id, m]));
       const ledger = db.ledger.filter((l) => l.period === period);
-      const rows = [...new Set(ledger.map((l) => l.companyId))]
+      // §2c: 그 달 원장이 없어도 누적 잔액이 남은 회사는 넣는다
+      const rows = [...new Set(db.ledger.map((l) => l.companyId))]
+        .filter((id) => ledger.some((l) => l.companyId === id) || closingBalanceOf(db, id, period) !== 0)
         .sort((a, b) => a - b)
         .map((id) => {
           const mine = ledger.filter((l) => l.companyId === id);

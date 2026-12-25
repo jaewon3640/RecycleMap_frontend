@@ -185,7 +185,7 @@ function SummaryChart({ rows }: { rows: SummaryRow[] }) {
     .filter((r) => r.charge !== 0 || r.payable !== 0)
     .map((r) => ({ name: r.company.name, charge: r.charge, payable: r.payable }))
     .sort((a, b) => b.charge + b.payable - (a.charge + a.payable));
-  if (data.length === 0) return <Empty>이 기간에는 청구·지급 예정이 없습니다.</Empty>;
+  if (data.length === 0) return <Empty>이 기간에는 청구·지급 예정이 없습니다. 아직 정산하지 않았다면 정산을 실행하세요.</Empty>;
   return (
     <div style={{ height: data.length * 34 + 80 }} role="img" aria-label="회사별 청구와 지급 예정 막대그래프. 같은 값이 아래 표에 있습니다.">
       <ResponsiveContainer width="100%" height="100%">
@@ -249,8 +249,8 @@ function SummaryTable({ rows, onOpenLedger }: { rows: SummaryRow[]; onOpenLedger
         </table>
       </div>
       <p className="text-xs text-gray-500">
-        이 달 합계는 이 기간의 원장만 더한 값이고, 누적 잔액은 지난 기간에서 넘어온 금액까지 더한 값입니다. {SIGN_HINT} 회사
-        이름을 누르면 이 기간의 원장을 봅니다.
+        이 달 합계는 이 기간의 원장만 더한 값이고, 누적 잔액은 지난 기간에서 넘어온 금액까지 더한 값입니다. 이 기간의 원장이
+        없어도 누적 잔액이 남은 회사는 함께 나옵니다. {SIGN_HINT} 회사 이름을 누르면 이 기간의 원장을 봅니다.
       </p>
     </>
   );
