@@ -78,11 +78,11 @@ export interface CompanyBalance {
   asOf: string;
 }
 
-// 월별 추이 (§2b). from·to는 YYYY-MM이고 둘 다 포함한다
+// 월별 추이 (§2b, §2c). from·to는 YYYY-MM이고 둘 다 포함한다. 둘 다 생략하면 최근 12개월
 export interface BalanceHistoryParams {
   companyId?: number; // ADMIN만 의미가 있다. 다른 역할은 서버가 자기 회사로 정한다
-  from: string;
-  to: string;
+  from?: string;
+  to?: string;
 }
 
 export interface BalanceHistoryPoint {

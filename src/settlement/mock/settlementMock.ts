@@ -77,6 +77,7 @@ const REQUEST_LOG_KEY = 'mockSettlementRequests';
 const LATENCY_MS = 250;
 const RUN_MS = 900;
 const MAX_HISTORY_MONTHS = 24; // §2c
+const DEFAULT_HISTORY_MONTHS = 12; // §2c
 
 function fail(status: number, code: SettlementErrorCode | ManifestErrorCode | 'UNAUTHORIZED', message: string): never {
   const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
@@ -510,10 +511,16 @@ export const settlementMock = {
   },
 
   // §2c: from~to의 모든 달을 오래된 순서로 준다. 원장이 없는 달은 직전 누적 잔액, 첫 원장 전은 0이다
-  balanceHistory({ companyId, from, to }: BalanceHistoryParams): Promise<BalanceHistoryPoint[]> {
+  // from·to를 둘 다 생략하면 이번 달까지 최근 12개월. 하나만 생략하면 400이다
+  balanceHistory(params: BalanceHistoryParams): Promise<BalanceHistoryPoint[]> {
     return delay(() => {
       const u = currentUser();
-      const id = u.role === 'ADMIN' ? companyId : u.company!.id;
+      const id = u.role === 'ADMIN' ? params.companyId : u.company!.id;
+      let { from, to } = params;
+      if (from === undefined && to === undefined) {
+        to = currentPeriod();
+        from = shiftPeriod(to, 1 - DEFAULT_HISTORY_MONTHS);
+      }
       requirePeriod(from);
       requirePeriod(to);
       if (from > to) fail(400, 'INVALID_INPUT', 'from은 to보다 늦을 수 없습니다.');
