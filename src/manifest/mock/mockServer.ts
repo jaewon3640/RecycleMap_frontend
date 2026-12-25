@@ -319,7 +319,7 @@ function toDetail(m: StoredManifest, u: ManifestUser): ManifestDetail {
     weighing: m.weighing,
     history: m.history,
     allowedTransitions,
-    ...(canWeigh ? { canWeigh: true } : {}),
+    canWeigh, // 실제 백엔드는 false도 항상 보낸다
   };
 }
 
@@ -349,7 +349,9 @@ export const mockServer = {
   listManifests(params: ListManifestsParams): Promise<ManifestPage> {
     return delay(() => {
       const u = currentUser();
-      const size = Math.min(Math.max(params.size ?? 20, 1), 100);
+      // 실제 백엔드처럼 범위 밖 size는 잘라 쓰지 않고 400으로 돌려준다.
+      const size = params.size ?? 20;
+      if (!Number.isInteger(size) || size < 1 || size > 100) fail(400, 'INVALID_INPUT', 'size 는 1 이상 100 이하입니다.');
       const after = params.cursor ? Number(atob(params.cursor)) : Infinity;
       const rows = loadDb()
         .manifests.filter((m) => isParty(u, m))
@@ -405,14 +407,16 @@ export const mockServer = {
   transition(id: number, body: TransitionRequest): Promise<ManifestDetail> {
     return delay(() => {
       const u = currentUser();
+      // 실제 백엔드처럼 없는 enum 값은 본문을 읽는 단계에서 400 MALFORMED_REQUEST (404·403보다 먼저)
+      const hasTo = body.to !== null && body.to !== undefined;
+      if (hasTo && !MANIFEST_STATUSES.includes(body.to)) fail(400, 'MALFORMED_REQUEST', '요청 본문을 읽을 수 없습니다.');
       const db = loadDb();
       const m = findOr404(db, id);
       // 계약 4b 검사 순서: 401 → 404 → 403(당사자·역할) → 400(필수값) → 409 ILLEGAL_TRANSITION → 409 CONCURRENT_MODIFICATION
-      const validTo = MANIFEST_STATUSES.includes(body.to);
       if (!isParty(u, m)) fail(403, 'ACCESS_DENIED', '이 인계서의 당사자가 아닙니다.');
-      // to가 계약 밖 값이면 역할을 판단할 수 없으므로 400에서 걸러진다.
-      if (validTo && !roleAllows(u, m, body.to)) fail(403, 'ACCESS_DENIED', '이 전이를 할 권한이 없습니다.');
-      if (!validTo) fail(400, 'INVALID_INPUT', '바꿀 상태(to)를 지정하세요.');
+      // to가 없으면 역할을 판단할 수 없으므로 400에서 걸러진다.
+      if (hasTo && !roleAllows(u, m, body.to)) fail(403, 'ACCESS_DENIED', '이 전이를 할 권한이 없습니다.');
+      if (!hasTo) fail(400, 'INVALID_INPUT', 'to 는 필수입니다.');
       if (!Number.isInteger(body.version)) fail(400, 'INVALID_INPUT', 'version을 함께 보내세요.');
       // memo는 REJECTED만 필수 (CANCELLED는 선택)
       if (body.to === 'REJECTED' && !body.memo?.trim()) fail(400, 'INVALID_INPUT', '반려 사유(memo)를 입력하세요.');

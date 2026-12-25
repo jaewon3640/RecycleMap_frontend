@@ -99,7 +99,7 @@ export interface ManifestDetail extends ManifestSummary {
   weighing: Weighing | null;
   history: HistoryEntry[];
   allowedTransitions: ManifestStatus[]; // RECEIVED는 들어가지 않음
-  canWeigh?: boolean;
+  canWeigh?: boolean; // 실제 백엔드는 항상 true/false로 보낸다. 계약상 선택이라 optional 유지
 }
 
 export interface ManifestPage {
@@ -144,8 +144,11 @@ export interface Company {
 }
 
 // ───────────── 오류 (§3) ─────────────
+// MALFORMED_REQUEST: JSON 형식 오류·없는 enum 값(예: to="FOO"). 본문을 읽기 전에 나므로 404·403보다 먼저 온다.
+// 화면은 400 전체를 같은 안내로 보여 준다(ErrorNotice).
 export type ManifestErrorCode =
   | 'INVALID_INPUT'
+  | 'MALFORMED_REQUEST'
   | 'ACCESS_DENIED'
   | 'MANIFEST_NOT_FOUND'
   | 'ILLEGAL_TRANSITION'
