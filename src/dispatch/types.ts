@@ -25,6 +25,7 @@ export interface DispatchVehicle {
   plate: string;
   capacityKg: number;
   transporter: IdName;
+  depot?: LatLng | null; // §4c-1. 없으면 지도는 GET /api/vehicles 의 depot을 쓴다
 }
 
 export interface RouteStop {
@@ -44,7 +45,7 @@ export interface Dispatch {
   date: string; // YYYY-MM-DD (운행 날짜)
   status: DispatchStatus;
   version: number;
-  vehicle: DispatchVehicle; // depot은 없다 → 지도는 GET /api/vehicles 의 depot을 vehicle.id로 붙여 쓴다
+  vehicle: DispatchVehicle;
   assignedKg: number;
   totalMeters: number;
   stops: RouteStop[]; // seq 순

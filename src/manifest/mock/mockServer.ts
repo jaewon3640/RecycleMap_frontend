@@ -238,6 +238,20 @@ function saveDb(db: MockDb): void {
 // 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
 export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v1';
 
+// PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
+interface StoredPlan {
+  status: string;
+  version: number;
+  stopIds: number[];
+}
+function findPlanned(manifestId: number) {
+  const raw = sessionStorage.getItem(MOCK_DISPATCH_STORAGE_KEY);
+  if (!raw) return null;
+  const db = JSON.parse(raw) as { dispatches: StoredPlan[] };
+  const plan = db.dispatches.find((d) => d.status === 'PLANNED' && d.stopIds.includes(manifestId));
+  return plan ? { db, plan } : null;
+}
+
 export function resetMockDb(): void {
   sessionStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(MOCK_DISPATCH_STORAGE_KEY);
@@ -454,11 +468,21 @@ export const mockServer = {
         fail(400, 'INVALID_INPUT', '운반 회사(transporterId)를 지정하세요.');
       if (body.to === 'RECEIVED' || !NEXT[m.status].includes(body.to))
         fail(409, 'ILLEGAL_TRANSITION', `${m.status}에서 ${body.to}(으)로 바꿀 수 없습니다.`);
+      // W4 §4d-2: 계획(PLANNED) 배차에 든 인계서는 직접 배정할 수 없다. 취소는 된다(아래에서 정지점을 뺀다).
+      const planned = findPlanned(m.id);
+      if (body.to === 'ASSIGNED' && planned)
+        fail(409, 'ALREADY_DISPATCHED', `인계서 #${m.id}는 이미 배차에 들어 있습니다.`);
       if (body.version !== m.version)
         fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 인계서를 변경했습니다.');
       if (body.to === 'ASSIGNED') m.transporterId = body.transporterId;
       applyTransition(m, body.to, u, body.memo?.trim() || null);
       saveDb(db);
+      if (body.to === 'CANCELLED' && planned) {
+        // assignedKg·totalMeters·seq는 배차 목이 stopIds에서 계산하므로 정지점과 version만 바꾼다
+        planned.plan.stopIds = planned.plan.stopIds.filter((x) => x !== m.id);
+        planned.plan.version += 1;
+        sessionStorage.setItem(MOCK_DISPATCH_STORAGE_KEY, JSON.stringify(planned.db));
+      }
       return toDetail(m, u);
     });
   },
@@ -550,9 +574,9 @@ export const mockManifestStore = {
   companyIdName,
   toSummary,
   // 확정용 전이. 상태·버전 검사는 호출하는 쪽(배차 목)이 먼저 한다.
-  assign(m: StoredManifest, transporterId: number, actor: ManifestUser) {
+  assign(m: StoredManifest, transporterId: number, actor: ManifestUser, memo: string) {
     m.transporterId = transporterId;
-    applyTransition(m, 'ASSIGNED', actor, null);
+    applyTransition(m, 'ASSIGNED', actor, memo);
   },
 };
 export type MockStoredManifest = StoredManifest;

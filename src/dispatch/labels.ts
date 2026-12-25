@@ -94,3 +94,15 @@ export function describeDispatchError(err: unknown): ErrorView {
   }
   return describeError(err);
 }
+
+// 확정에서 온 NOTHING_TO_DISPATCH(§4c-4)는 "정지점이 없는 배차"라는 뜻이다.
+// 화면은 빈 배차의 확정 버튼을 막으므로, 여기 오면 다른 사람이 먼저 정지점을 모두 뺀 것이다 → 다시 불러오기.
+export function describeConfirmError(err: unknown): ErrorView {
+  if (getApiError(err).code !== 'NOTHING_TO_DISPATCH') return describeDispatchError(err);
+  return {
+    tone: 'warn',
+    title: '정지점이 없는 배차는 확정할 수 없습니다',
+    message: '다른 곳에서 정지점이 모두 빠졌을 수 있습니다. 보드를 다시 불러와 미배정 건을 넣은 뒤 확정하세요.',
+    needsReload: true,
+  };
+}

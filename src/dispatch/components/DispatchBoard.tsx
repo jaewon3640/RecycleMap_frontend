@@ -16,7 +16,7 @@ import {
 } from '../dispatchApi';
 import { dispatchMock } from '../mock/dispatchMock';
 import type { Dispatch, PlanResponse, Vehicle } from '../types';
-import { describeDispatchError, formatKm, routeColor, todayString } from '../labels';
+import { describeConfirmError, describeDispatchError, formatKm, routeColor, todayString } from '../labels';
 import { VehicleCard } from './VehicleCard';
 import { RouteMap, type RouteLine } from './RouteMap';
 
@@ -41,6 +41,7 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [confirmFailed, setConfirmFailed] = useState(false); // 같은 NOTHING_TO_DISPATCH라도 확정과 자동 배차의 안내가 다르다
   const [notice, setNotice] = useState<{ text: string; manifestIds: number[] } | null>(null);
 
   const [planVehicleIds, setPlanVehicleIds] = useState<number[] | null>(null); // null = 모든 차량
@@ -113,16 +114,17 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
         .filter((d) => d.stops.length > 0)
         .map((d) => ({
           dispatch: d,
-          depot: vehicles.find((v) => v.id === d.vehicle.id)?.depot ?? null,
+          depot: d.vehicle.depot ?? vehicles.find((v) => v.id === d.vehicle.id)?.depot ?? null,
           color: routeColor(d.vehicle.id, vehicleIds),
         })),
     [dispatches, vehicles, vehicleIds],
   );
 
   // 액션 공통: 성공하면 응답(바뀐 Dispatch)으로 바꾸고 미배정 목록을 다시 받는다.
-  const run = async (fn: () => Promise<Dispatch>, after?: (d: Dispatch) => void) => {
+  const run = async (fn: () => Promise<Dispatch>, after?: (d: Dispatch) => void, isConfirm = false) => {
     setBusy(true);
     setActionError(null);
+    setConfirmFailed(isConfirm);
     setNotice(null);
     try {
       const d = await fn();
@@ -143,6 +145,7 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
     if (processorId === null) return;
     setBusy(true);
     setActionError(null);
+    setConfirmFailed(false);
     setNotice(null);
     try {
       const res = await planDispatches({ date, processorId, vehicleIds: planVehicleIds ?? undefined });
@@ -166,6 +169,7 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
           text: `배차 #${res.id}를 확정했습니다. 인계서 ${res.stops.length}건이 배차 완료(ASSIGNED)가 되었습니다.`,
           manifestIds: res.stops.map((s) => s.manifestId),
         }),
+      true,
     );
   };
 
@@ -305,7 +309,12 @@ export function DispatchBoard({ user, onOpenManifest }: DispatchBoardProps) {
       )}
 
       <ErrorNotice error={loadError} onReload={reload} describe={describeDispatchError} reloadLabel="보드 다시 불러오기" />
-      <ErrorNotice error={actionError} onReload={reload} describe={describeDispatchError} reloadLabel="보드 다시 불러오기" />
+      <ErrorNotice
+        error={actionError}
+        onReload={reload}
+        describe={confirmFailed ? describeConfirmError : describeDispatchError}
+        reloadLabel="보드 다시 불러오기"
+      />
       {notice && (
         <div role="status" className="rounded-xl bg-indigo-50 border-2 border-indigo-200 p-4 text-sm text-indigo-800 flex gap-3">
           <CheckCircle2 className="w-5 h-5 flex-shrink-0" />

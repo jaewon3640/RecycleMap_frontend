@@ -1,5 +1,5 @@
 // 배차 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 dispatchApi.ts가 쓴다.
-// 계약(w4-api-contract.md §2·§3·§4·§4b)의 권한·용량·상태·version 규칙과 오류 응답을 흉내 낸다.
+// 계약(w4-api-contract.md §2·§3·§4·§4b·§4c·§4d)의 권한·용량·상태·version 규칙과 오류 응답을 흉내 낸다.
 // 인계서는 W3 목(src/manifest/mock/mockServer.ts)의 저장소를 같이 쓴다 → 확정하면 W3 상세에서 ASSIGNED로 보인다.
 //
 // 자동 배차 알고리즘은 화면 확인용 근사다(실제 백엔드: Clarke-Wright Savings → 2-opt + relocate).
@@ -137,7 +137,6 @@ function currentUser(): ManifestUser {
 // ───────────── 거리 (§0: 하버사인 × 도로계수 1.3, 평균 30km/h) ─────────────
 const ROAD_FACTOR = 1.3;
 const SPEED_MPS = 30_000 / 3600;
-const SERVICE_MIN = 10; // 정지점마다 상차 시간(목 가정)
 
 function meters(a: LatLng, b: LatLng): number {
   const R = 6_371_000;
@@ -220,26 +219,25 @@ function toVehicle(v: StoredVehicle): Vehicle {
 function toDispatch(d: StoredDispatch, ms: Map<number, MockStoredManifest>): Dispatch {
   const v = vehicleOr404(d.vehicleId);
   const end = locOf(d.processorId);
-  // eta: 운행일 09:00(KST) 출발, 평균 30km/h + 정지점마다 상차 10분
-  let clock = new Date(`${d.date}T09:00:00+09:00`).getTime();
+  // eta(§4d-3): 운행일 09:00(KST) 차고 출발, 30km/h, 상차 시간 없음, 분 단위 반올림
+  const departure = new Date(`${d.date}T09:00:00+09:00`).getTime();
+  let driven = 0;
   let prev = v.depot;
   const stops: RouteStop[] = d.stopIds.map((mid, i) => {
     const m = ms.get(mid);
     const emitterId = m?.emitterId ?? 0;
     const p = locOf(emitterId);
-    clock += (meters(prev, p) / SPEED_MPS) * 1000;
+    driven += meters(prev, p);
     prev = p;
-    const stop: RouteStop = {
+    return {
       seq: i + 1,
       manifestId: mid,
       emitter: mockManifestStore.companyIdName(emitterId),
       lat: p.lat,
       lng: p.lng,
       declaredKg: m?.declaredKg ?? 0,
-      eta: kstIso(clock),
+      eta: kstIso(departure + Math.round(driven / SPEED_MPS / 60) * 60_000),
     };
-    clock += SERVICE_MIN * 60_000;
-    return stop;
   });
   return {
     id: d.id,
@@ -251,9 +249,10 @@ function toDispatch(d: StoredDispatch, ms: Map<number, MockStoredManifest>): Dis
       plate: v.plate,
       capacityKg: v.capacityKg,
       transporter: mockManifestStore.companyIdName(v.transporterId),
+      depot: v.depot,
     },
     assignedKg: totalKg(d.stopIds, ms),
-    totalMeters: Math.round(routeMeters(v.depot, stops, end)),
+    totalMeters: stops.length === 0 ? 0 : Math.round(routeMeters(v.depot, stops, end)),
     stops,
     processor: { ...mockManifestStore.companyIdName(d.processorId), ...end },
   };
@@ -328,6 +327,8 @@ export const dispatchMock = {
   listDispatches(params: ListDispatchesParams): Promise<Dispatch[]> {
     return delay(() => {
       const u = currentUser();
+      if (params.vehicleId !== undefined && !canUseVehicle(u, vehicleOr404(params.vehicleId)))
+        fail(403, 'ACCESS_DENIED', '다른 운반 회사의 배차는 볼 수 없습니다.');
       requireBoardRole(u);
       if (!isDate(params.date)) fail(400, 'INVALID_INPUT', 'date(YYYY-MM-DD)는 필수입니다.');
       const ms = manifestMap();
@@ -359,11 +360,11 @@ export const dispatchMock = {
     return delay(() => {
       const started = performance.now();
       const u = currentUser();
+      const vehicles = (body.vehicleIds ?? VEHICLES.map((v) => v.id)).map(vehicleOr404); // 404가 403보다 먼저(§4c-2)
       if (u.role !== 'ADMIN') fail(403, 'ACCESS_DENIED', '자동 배차는 관리자만 실행할 수 있습니다.');
       if (!isDate(body.date)) fail(400, 'INVALID_INPUT', 'date(YYYY-MM-DD)는 필수입니다.');
+      if (vehicles.length === 0) fail(400, 'INVALID_INPUT', 'vehicleIds는 비어 있을 수 없습니다.');
       if (!isProcessor(body.processorId)) fail(400, 'INVALID_INPUT', '처리 회사(processorId)를 지정하세요.');
-      const requested = body.vehicleIds ?? VEHICLES.map((v) => v.id);
-      const vehicles = requested.map(vehicleOr404);
 
       const db = loadDb();
       const ms = manifestMap();
@@ -424,6 +425,7 @@ export const dispatchMock = {
         });
       }
 
+      created.sort((a, b) => a.vehicleId - b.vehicleId); // 실제처럼 차량 순
       db.dispatches = [...remaining, ...created];
       saveDb(db);
       return {
@@ -466,7 +468,8 @@ export const dispatchMock = {
     });
   },
 
-  // 검사 순서는 W3 4b-2를 따른다: 404 → 403 → 400 → 409(상태·중복·용량) → 409 CONCURRENT_MODIFICATION
+  // 검사 순서(§4c-2): 404 → 403 → 400 → 409(상태·중복·용량) → 409 CONCURRENT_MODIFICATION.
+  // 404는 경로의 배차 id만이고, 본문의 없는 manifestId는 400이다(§4d-1).
   addStop(id: number, body: AddStopRequest): Promise<Dispatch> {
     return delay(() => {
       const u = currentUser();
@@ -480,12 +483,12 @@ export const dispatchMock = {
         fail(400, 'INVALID_INPUT', `seq는 1~${d.stopIds.length + 1} 또는 null입니다.`);
       const ms = manifestMap();
       const m = ms.get(body.manifestId);
-      if (!m) fail(404, 'MANIFEST_NOT_FOUND', `인계서 #${body.manifestId}를 찾을 수 없습니다.`);
+      if (!m) fail(400, 'INVALID_INPUT', `인계서 #${body.manifestId}가 없습니다.`);
       if (m.processorId !== d.processorId)
         fail(400, 'INVALID_INPUT', '이 배차의 처리 회사와 인계서의 처리 회사가 다릅니다.');
       if (d.status !== 'PLANNED') fail(409, 'ILLEGAL_TRANSITION', `${d.status} 배차는 수정할 수 없습니다.`);
-      if (dispatchedIds(db).has(m.id)) fail(409, 'ALREADY_DISPATCHED', `인계서 #${m.id}는 이미 다른 배차에 들어 있습니다.`);
       if (m.status !== 'REQUESTED') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 인계서는 배차할 수 없습니다.`);
+      if (dispatchedIds(db).has(m.id)) fail(409, 'ALREADY_DISPATCHED', `인계서 #${m.id}는 이미 다른 배차에 들어 있습니다.`);
       const kg = totalKg(d.stopIds, ms) + m.declaredKg;
       if (kg > v.capacityKg)
         fail(409, 'CAPACITY_EXCEEDED', `용량 초과: ${kg.toLocaleString()}kg > ${v.capacityKg.toLocaleString()}kg`);
@@ -507,8 +510,8 @@ export const dispatchMock = {
       const d = dispatchOr404(db, id);
       if (!canUseVehicle(u, vehicleOr404(d.vehicleId))) fail(403, 'ACCESS_DENIED', '이 차량을 수정할 권한이 없습니다.');
       if (!Number.isInteger(version)) fail(400, 'INVALID_INPUT', 'version을 함께 보내세요.');
-      if (d.status !== 'PLANNED') fail(409, 'ILLEGAL_TRANSITION', `${d.status} 배차는 수정할 수 없습니다.`);
       if (!d.stopIds.includes(manifestId)) fail(400, 'INVALID_INPUT', `인계서 #${manifestId}는 이 배차에 없습니다.`);
+      if (d.status !== 'PLANNED') fail(409, 'ILLEGAL_TRANSITION', `${d.status} 배차는 수정할 수 없습니다.`);
       if (version !== d.version) fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 배차를 변경했습니다.');
       d.stopIds = d.stopIds.filter((x) => x !== manifestId);
       d.version += 1;
@@ -527,7 +530,7 @@ export const dispatchMock = {
       if (u.role !== 'ADMIN') fail(403, 'ACCESS_DENIED', '배차 확정은 관리자만 할 수 있습니다.');
       if (!Number.isInteger(body.version)) fail(400, 'INVALID_INPUT', 'version을 함께 보내세요.');
       if (d.status !== 'PLANNED') fail(409, 'ILLEGAL_TRANSITION', `${d.status} 배차는 확정할 수 없습니다.`);
-      if (body.version !== d.version) fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 배차를 변경했습니다.');
+      if (d.stopIds.length === 0) fail(409, 'NOTHING_TO_DISPATCH', '정지점이 없는 배차는 확정할 수 없습니다.');
       const mdb = mockManifestStore.load();
       const v = vehicleOr404(d.vehicleId);
       const rows = d.stopIds.map((mid) => mdb.manifests.find((m) => m.id === mid));
@@ -538,8 +541,9 @@ export const dispatchMock = {
           'ILLEGAL_TRANSITION',
           `인계서 #${bad?.id ?? '?'}가 ${bad?.status ?? '없음'} 상태라 확정할 수 없습니다. 확정 전체를 되돌렸습니다.`,
         );
+      if (body.version !== d.version) fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 배차를 변경했습니다.');
       const admin = MOCK_ACCOUNTS.find((a) => a.user.id === u.id)?.user ?? u;
-      rows.forEach((m) => mockManifestStore.assign(m!, v.transporterId, admin));
+      rows.forEach((m) => mockManifestStore.assign(m!, v.transporterId, admin, `배차 #${d.id} 확정`));
       mockManifestStore.save(mdb);
       d.status = 'CONFIRMED';
       d.version += 1;

@@ -44,6 +44,15 @@ export function describeError(err: unknown): ErrorView {
       needsReload: true,
     };
   }
+  if (code === 'ALREADY_DISPATCHED') {
+    // W4 §4d-2: 계획 배차에 든 인계서를 직접 배정하려 할 때
+    return {
+      tone: 'warn',
+      title: '이미 배차에 들어 있는 인계서입니다',
+      message: '배차 보드에서 그 배차를 확정하거나, 정지점을 뺀 뒤 다시 배정하세요.',
+      needsReload: false,
+    };
+  }
   if (status === 400 || code === 'INVALID_INPUT') {
     return {
       tone: 'error',

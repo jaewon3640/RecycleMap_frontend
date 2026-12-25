@@ -153,4 +153,5 @@ export type ManifestErrorCode =
   | 'MANIFEST_NOT_FOUND'
   | 'ILLEGAL_TRANSITION'
   | 'CONCURRENT_MODIFICATION'
-  | 'ALREADY_WEIGHED';
+  | 'ALREADY_WEIGHED'
+  | 'ALREADY_DISPATCHED'; // W4 §4d-2: 계획 배차에 든 인계서를 직접 ASSIGNED로
