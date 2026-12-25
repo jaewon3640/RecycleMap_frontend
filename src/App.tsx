@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { Building2 } from "lucide-react";
 import api from "./api";
 import { Login } from "./components/Login";
@@ -15,6 +15,9 @@ import { clearManifestUser, loadManifestUser } from "./manifest/session";
 import type { ManifestUser } from "./manifest/types";
 // 배차(W4) 화면
 import { DispatchBoard, type BoardSelection } from "./dispatch/components/DispatchBoard";
+// 정산(W5) 화면. recharts가 커서 정산을 열 때만 내려받는다.
+import type { SettlementSelection } from "./settlement/components/SettlementHome";
+const SettlementHome = lazy(() => import("./settlement/components/SettlementHome"));
 
 export type ViewType =
   | "login"
@@ -24,7 +27,10 @@ export type ViewType =
   | "manifest-list" // 전자인계서: 역할별 첫 화면(목록)
   | "manifest-request" // 배출자 수거 요청
   | "manifest-detail" // 인계서 상세
-  | "dispatch-board"; // 배차 보드 (관리자·운반자)
+  | "dispatch-board" // 배차 보드 (관리자·운반자)
+  | "settlement"; // 정산 (관리자: 전체 메뉴, 다른 역할: 원장·잔액)
+
+type DetailBack = "manifest-list" | "dispatch-board" | "settlement";
 
 function getInitialView(): ViewType {
   if (!localStorage.getItem('accessToken')) return 'login';
@@ -42,11 +48,13 @@ function App() {
   );
   const [selectedManifestId, setSelectedManifestId] = useState<number | null>(null);
   const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
-  // 인계서 상세에서 뒤로 갈 화면(목록 또는 배차 보드)
-  const [detailBack, setDetailBack] = useState<"manifest-list" | "dispatch-board">("manifest-list");
+  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산)
+  const [detailBack, setDetailBack] = useState<DetailBack>("manifest-list");
   // 배차 보드에서 고른 날짜·처리 회사(다른 화면에 갔다 와도 유지, 계정이 바뀌면 초기화)
   const [boardSelection, setBoardSelection] = useState<BoardSelection>({});
-  const openManifest = (id: number, from: "manifest-list" | "dispatch-board") => {
+  // 정산에서 고른 메뉴·필터(위와 같은 규칙)
+  const [settlementSelection, setSettlementSelection] = useState<SettlementSelection>({});
+  const openManifest = (id: number, from: DetailBack) => {
     setSelectedManifestId(id);
     setDetailBack(from);
     setCurrentView("manifest-detail");
@@ -57,6 +65,7 @@ function App() {
     setManifestFilter(ROLE_HOME[user.role].defaultFilter);
     setSelectedManifestId(null);
     setBoardSelection({});
+    setSettlementSelection({});
     setManifestEpoch((n) => n + 1);
     setCurrentView("manifest-list");
   };
@@ -116,6 +125,7 @@ function App() {
           title={ROLE_HOME[manifestUser.role].title}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenSettlement={() => setCurrentView("settlement")}
           onOpenFeedbacks={() => setCurrentView("admin-dashboard")}
         >
           <ManifestList
@@ -136,6 +146,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenSettlement={() => setCurrentView("settlement")}
         >
           <ManifestRequestForm
             onCreated={(id) => openManifest(id, "manifest-list")}
@@ -152,6 +163,7 @@ function App() {
           onBack={() => setCurrentView(detailBack)}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenSettlement={() => setCurrentView("settlement")}
         >
           <ManifestDetailView id={selectedManifestId} user={manifestUser} />
         </ManifestLayout>
@@ -166,6 +178,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenSettlement={() => setCurrentView("settlement")}
         >
           <DispatchBoard
             user={manifestUser}
@@ -173,6 +186,27 @@ function App() {
             onSelectionChange={setBoardSelection}
             onOpenManifest={(id) => openManifest(id, "dispatch-board")}
           />
+        </ManifestLayout>
+      )}
+
+      {manifestUser && currentView === "settlement" && (
+        <ManifestLayout
+          key={`settlement-${manifestEpoch}`}
+          user={manifestUser}
+          title="정산"
+          wide
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+        >
+          <Suspense fallback={<p className="text-sm text-gray-500 text-center py-16">정산 화면을 불러오는 중...</p>}>
+            <SettlementHome
+              user={manifestUser}
+              selection={settlementSelection}
+              onSelectionChange={setSettlementSelection}
+              onOpenManifest={(id) => openManifest(id, "settlement")}
+            />
+          </Suspense>
         </ManifestLayout>
       )}
 
