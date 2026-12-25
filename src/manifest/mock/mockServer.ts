@@ -1,6 +1,6 @@
 // 전자인계서 API 목(mock) 서버.
 // VITE_USE_MOCK=true 일 때만 manifestApi.ts가 이 모듈을 쓴다.
-// 계약(w3-api-contract.md)의 전이 규칙·권한·오류 응답을 흉내 내서 화면 흐름을 확인하는 용도다.
+// 계약(w3-api-contract.md, 세부 규칙 4b)의 전이 규칙·권한·검사 순서·오류 응답을 흉내 내서 화면 흐름을 확인하는 용도다.
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import type {
   Company,
@@ -21,6 +21,7 @@ import type {
   Weighing,
   WeighingRequest,
 } from '../types';
+import { MANIFEST_STATUSES } from '../types';
 import { loadManifestUser } from '../session';
 import { toOffsetIso } from '../labels';
 
@@ -70,6 +71,8 @@ export const MOCK_ACCOUNTS: MockAccount[] = [
 
 // 다른 회사(△△화학) 소속 인계서 — 배출자(OO제조)가 열면 403을 확인할 수 있다.
 export const MOCK_FOREIGN_MANIFEST_ID = 101;
+// 존재하지 않는 인계서 — 404 MANIFEST_NOT_FOUND 확인용.
+export const MOCK_MISSING_MANIFEST_ID = 99999;
 
 // ───────────── 저장소 (sessionStorage에 보관해 새로고침에도 유지) ─────────────
 interface StoredManifest {
@@ -333,9 +336,12 @@ export const mockServer = {
   login(email: string): Promise<LoginResponse> | null {
     const acc = MOCK_ACCOUNTS.find((a) => a.email === email.trim().toLowerCase());
     if (!acc) return null; // 데모 계정이 아니면 실제 백엔드로 보낸다
+    // 계약 4b: 기존 필드(nickname, 최상위 role)는 그대로 두고 user를 추가한다.
     return delay(() => ({
       accessToken: `mock-access-${acc.user.id}`,
       refreshToken: `mock-refresh-${acc.user.id}`,
+      nickname: acc.user.name,
+      role: acc.user.role,
       user: acc.user,
     }));
   },
@@ -401,15 +407,19 @@ export const mockServer = {
       const u = currentUser();
       const db = loadDb();
       const m = findOr404(db, id);
+      // 계약 4b 검사 순서: 401 → 404 → 403(당사자·역할) → 400(필수값) → 409 ILLEGAL_TRANSITION → 409 CONCURRENT_MODIFICATION
+      const validTo = MANIFEST_STATUSES.includes(body.to);
       if (!isParty(u, m)) fail(403, 'ACCESS_DENIED', '이 인계서의 당사자가 아닙니다.');
+      // to가 계약 밖 값이면 역할을 판단할 수 없으므로 400에서 걸러진다.
+      if (validTo && !roleAllows(u, m, body.to)) fail(403, 'ACCESS_DENIED', '이 전이를 할 권한이 없습니다.');
+      if (!validTo) fail(400, 'INVALID_INPUT', '바꿀 상태(to)를 지정하세요.');
+      if (!Number.isInteger(body.version)) fail(400, 'INVALID_INPUT', 'version을 함께 보내세요.');
+      // memo는 REJECTED만 필수 (CANCELLED는 선택)
+      if (body.to === 'REJECTED' && !body.memo?.trim()) fail(400, 'INVALID_INPUT', '반려 사유(memo)를 입력하세요.');
+      if (body.to === 'ASSIGNED' && !COMPANIES.some((c) => c.id === body.transporterId && c.role === 'TRANSPORTER'))
+        fail(400, 'INVALID_INPUT', '운반 회사(transporterId)를 지정하세요.');
       if (body.to === 'RECEIVED' || !NEXT[m.status].includes(body.to))
         fail(409, 'ILLEGAL_TRANSITION', `${m.status}에서 ${body.to}(으)로 바꿀 수 없습니다.`);
-      if (!roleAllows(u, m, body.to)) fail(403, 'ACCESS_DENIED', '이 전이를 할 권한이 없습니다.');
-      if (body.to === 'ASSIGNED') {
-        if (!COMPANIES.some((c) => c.id === body.transporterId && c.role === 'TRANSPORTER'))
-          fail(400, 'INVALID_INPUT', '운반 회사(transporterId)를 지정하세요.');
-      }
-      if (body.to === 'REJECTED' && !body.memo?.trim()) fail(400, 'INVALID_INPUT', '반려 사유(memo)를 입력하세요.');
       if (body.version !== m.version)
         fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 인계서를 변경했습니다.');
       if (body.to === 'ASSIGNED') m.transporterId = body.transporterId;
@@ -426,20 +436,31 @@ export const mockServer = {
       const m = findOr404(db, id);
       if (!isParty(u, m)) fail(403, 'ACCESS_DENIED', '이 인계서의 당사자가 아닙니다.');
       if (!roleAllows(u, m, 'RECEIVED')) fail(403, 'ACCESS_DENIED', '지정된 처리 회사만 계근할 수 있습니다.');
-      if (m.weighing) fail(409, 'ALREADY_WEIGHED', '이미 계근된 인계서입니다.');
-      if (m.status !== 'IN_TRANSIT') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 상태에서는 계근할 수 없습니다.`);
+      // 400: 필수값(gross, tare, version). weighedAt은 선택이며 없으면 서버 현재 시각, 미래면 400.
       const { grossKg, tareKg } = body;
-      if (!Number.isFinite(grossKg) || !Number.isFinite(tareKg) || !body.weighedAt)
-        fail(400, 'INVALID_INPUT', '총중량, 공차중량, 계근 시각을 모두 입력하세요.');
+      if (!Number.isFinite(grossKg) || !Number.isFinite(tareKg))
+        fail(400, 'INVALID_INPUT', '총중량과 공차중량을 입력하세요.');
+      if (!Number.isInteger(body.version)) fail(400, 'INVALID_INPUT', 'version을 함께 보내세요.');
       if (grossKg < 0 || tareKg < 0) fail(400, 'INVALID_INPUT', '무게는 음수일 수 없습니다.');
       if (tareKg > grossKg) fail(400, 'INVALID_INPUT', '공차중량(tare)이 총중량(gross)보다 클 수 없습니다.');
+      const now = new Date();
+      let weighedAt = toOffsetIso(now);
+      if (body.weighedAt) {
+        const t = new Date(body.weighedAt);
+        if (Number.isNaN(t.getTime())) fail(400, 'INVALID_INPUT', '계근 시각 형식이 올바르지 않습니다.');
+        if (t.getTime() > now.getTime()) fail(400, 'INVALID_INPUT', '계근 시각은 미래일 수 없습니다.');
+        weighedAt = body.weighedAt;
+      }
+      // 409: 이미 계근됐으면 ILLEGAL_TRANSITION 대신 ALREADY_WEIGHED
+      if (m.weighing) fail(409, 'ALREADY_WEIGHED', '이미 계근된 인계서입니다.');
+      if (m.status !== 'IN_TRANSIT') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 상태에서는 계근할 수 없습니다.`);
       if (body.version !== m.version)
         fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 인계서를 변경했습니다.');
       m.weighing = {
         grossKg: round1(grossKg),
         tareKg: round1(tareKg),
         netKg: round1(grossKg - tareKg),
-        weighedAt: body.weighedAt,
+        weighedAt,
         source: 'MANUAL',
         scaleId: null,
       };
@@ -464,6 +485,24 @@ export const mockServer = {
     const m = db.manifests.find((x) => x.id === id);
     if (!m) return;
     m.version += 1;
+    saveDb(db);
+  },
+
+  // 다른 처리자가 먼저 계근한 것처럼 만든다 → 이 화면의 계근이 409 ALREADY_WEIGHED.
+  simulateWeighedElsewhere(id: number): void {
+    const db = loadDb();
+    const m = db.manifests.find((x) => x.id === id);
+    if (!m || m.weighing || m.status !== 'IN_TRANSIT') return;
+    const processorUser = MOCK_ACCOUNTS.find((a) => a.user.role === 'PROCESSOR_STAFF')!.user;
+    m.weighing = {
+      grossKg: 15000,
+      tareKg: 14000,
+      netKg: 1000,
+      weighedAt: toOffsetIso(new Date()),
+      source: 'MANUAL',
+      scaleId: null,
+    };
+    applyTransition(m, 'RECEIVED', processorUser, null);
     saveDb(db);
   },
 };

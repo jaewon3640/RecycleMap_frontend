@@ -14,19 +14,30 @@ const inputClass =
 
 // 처리자 수기 계근 (설비 장애 시 폴백). 순중량(net)은 서버가 계산하므로 여기서 계산·전송하지 않는다.
 // tare > gross 같은 값 검증도 서버(400 INVALID_INPUT)에 맡기고 결과를 화면에 안내한다.
+// 계근 시각(weighedAt)은 선택: 비우면 보내지 않고 서버가 현재 시각을 쓴다. 미래 시각은 여기서 막는다(서버도 400).
 export function WeighingForm({ version, submitting, onSubmit }: WeighingFormProps) {
   const [gross, setGross] = useState('');
   const [tare, setTare] = useState('');
-  const [weighedAt, setWeighedAt] = useState(() => toDateTimeLocalValue(new Date()));
+  const [weighedAt, setWeighedAt] = useState('');
+  const [timeError, setTimeError] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSubmit({
-      grossKg: Number(gross),
-      tareKg: Number(tare),
-      weighedAt: toOffsetIso(new Date(weighedAt)),
-      version,
-    });
+    const body: WeighingRequest = { grossKg: Number(gross), tareKg: Number(tare), version };
+    if (weighedAt) {
+      const at = new Date(weighedAt);
+      if (Number.isNaN(at.getTime())) {
+        setTimeError('계근 시각 형식이 올바르지 않습니다.');
+        return;
+      }
+      if (at.getTime() > Date.now()) {
+        setTimeError('계근 시각은 미래일 수 없습니다.');
+        return;
+      }
+      body.weighedAt = toOffsetIso(at);
+    }
+    setTimeError('');
+    onSubmit(body);
   };
 
   return (
@@ -69,16 +80,25 @@ export function WeighingForm({ version, submitting, onSubmit }: WeighingFormProp
         </div>
         <div>
           <label htmlFor="weighedAt" className="block text-sm font-medium text-gray-700 mb-1">
-            계근 시각
+            계근 시각 <span className="text-gray-400 font-normal">(선택)</span>
           </label>
           <input
             id="weighedAt"
             type="datetime-local"
-            required
             value={weighedAt}
-            onChange={(e) => setWeighedAt(e.target.value)}
+            max={toDateTimeLocalValue(new Date())}
+            onChange={(e) => {
+              setWeighedAt(e.target.value);
+              setTimeError('');
+            }}
+            aria-invalid={timeError ? true : undefined}
             className={inputClass}
           />
+          {timeError ? (
+            <p className="text-xs text-red-600 mt-1">{timeError}</p>
+          ) : (
+            <p className="text-xs text-gray-400 mt-1">비우면 서버가 현재 시각으로 기록합니다.</p>
+          )}
         </div>
       </div>
       <button

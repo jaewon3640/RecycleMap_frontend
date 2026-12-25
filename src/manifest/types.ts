@@ -41,13 +41,14 @@ export interface ManifestUser {
   company: CompanyRef | null; // ADMIN은 null일 수 있음
 }
 
+// 계약 4b: 기존 필드(nickname, 최상위 role)는 그대로 두고 user를 추가한다.
+// 시민 계정은 user가 없거나 user.company가 null일 수 있다. user.role은 ROLE_ 접두사 없이 온다.
 export interface LoginResponse {
   accessToken: string;
   refreshToken: string;
-  user?: ManifestUser;
-  // 기존(시민용) 응답 필드 — 계약 확장 전 백엔드 호환
   nickname?: string;
   role?: string;
+  user?: ManifestUser | null;
 }
 
 // ───────────── 인계서 (§4) ─────────────
@@ -124,7 +125,7 @@ export interface TransitionRequest {
 export interface WeighingRequest {
   grossKg: number;
   tareKg: number;
-  weighedAt: string;
+  weighedAt?: string; // 선택. 없으면 서버 현재 시각, 미래 시각이면 400 (계약 4b)
   version: number;
 }
 

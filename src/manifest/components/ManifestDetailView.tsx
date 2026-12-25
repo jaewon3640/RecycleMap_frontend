@@ -8,7 +8,7 @@ import {
   formatKg,
 } from '../labels';
 import { USE_MOCK, getManifest, listCompanies, transitionManifest, weighManifest } from '../manifestApi';
-import { mockServer } from '../mock/mockServer';
+import { MOCK_MISSING_MANIFEST_ID, mockServer } from '../mock/mockServer';
 import { StatusBadge } from './StatusBadge';
 import { ErrorNotice } from './ErrorNotice';
 import { WeighingForm } from './WeighingForm';
@@ -339,7 +339,33 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
                 )
               }
             >
-              /transitions로 RECEIVED 보내기 (→ 409 ILLEGAL_TRANSITION)
+              /transitions로 RECEIVED 보내기 (처리자 → 409 ILLEGAL_TRANSITION, 그 외 → 403)
+            </button>
+            {detail.canWeigh && (
+              <button
+                className="px-2 py-1 rounded-md border border-amber-200 bg-white hover:bg-amber-50"
+                onClick={() => {
+                  mockServer.simulateWeighedElsewhere(detail.id);
+                  window.alert('서버 쪽에서 먼저 계근된 것으로 바꿨습니다. 이 화면에서 계근하면 409 ALREADY_WEIGHED가 납니다.');
+                }}
+              >
+                다른 곳에서 먼저 계근 흉내 (→ 409 ALREADY_WEIGHED)
+              </button>
+            )}
+            <button
+              className="px-2 py-1 rounded-md border border-amber-200 bg-white hover:bg-amber-50"
+              onClick={() =>
+                run(() =>
+                  transitionManifest(MOCK_MISSING_MANIFEST_ID, {
+                    to: 'CANCELLED',
+                    memo: null,
+                    transporterId: null,
+                    version: detail.version,
+                  }),
+                )
+              }
+            >
+              없는 인계서에 전이 보내기 (→ 404 MANIFEST_NOT_FOUND)
             </button>
           </div>
           <p className="text-amber-700">
