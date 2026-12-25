@@ -17,7 +17,7 @@ import type { Dispatch, LatLng } from '../types';
 
 export interface RouteLine {
   dispatch: Dispatch;
-  depot: LatLng | null; // Dispatch에는 depot이 없어 차량 목록에서 붙여 준다
+  depot: LatLng | null; // vehicle.depot(§4c-1), 없으면 차량 목록에서 붙여 준다
   color: string;
 }
 
@@ -27,10 +27,21 @@ interface RouteMapProps {
 }
 
 const xy = (p: LatLng) => fromLonLat([p.lng, p.lat]);
+const placeKey = (p: LatLng) => `${p.lat},${p.lng}`;
+
+// 같은 자리의 이름표를 하나로 합친다. 차고는 같은 회사 차량이, 정지점은 같은 배출 회사의 인계서가 자리를 함께 쓴다.
+function mergeLabels(items: Array<{ at: LatLng; label: string }>): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const { at, label } of items) {
+    const k = placeKey(at);
+    merged[k] = merged[k] ? `${merged[k]}·${label}` : label;
+  }
+  return merged;
+}
 
 /**
- * 배차 경로 지도. RegionMap과 같은 OpenLayers + OSM 스택(§4b-4).
- *  - 배경: OSM 타일 + 행정구 경계(src/data/districts.json, RegionMap과 같은 데이터)를 옅게
+ * 배차 경로 지도. OpenLayers + OSM(§4b-4).
+ *  - 배경: OSM 타일 + 행정구 경계(src/data/districts.json)를 옅게
  *  - 경로: 차고(■) → 정지점(seq 번호 ●) → 처리시설(★). 차량별 색, 선택한 배차만 진하게
  */
 export function RouteMap({ routes, selectedId }: RouteMapProps) {
@@ -72,8 +83,14 @@ export function RouteMap({ routes, selectedId }: RouteMapProps) {
     const extent = createEmpty();
     // 선택한 경로를 맨 위에 그리도록 뒤에 넣는다
     const ordered = [...routes].sort((a, b) => Number(a.dispatch.id === selectedId) - Number(b.dispatch.id === selectedId));
+    const depotLabels = mergeLabels(
+      routes
+        .filter((r) => selectedId === null || selectedId === r.dispatch.id)
+        .flatMap((r) => (r.depot ? [{ at: r.depot, label: r.dispatch.vehicle.plate }] : [])),
+    );
     for (const r of ordered) {
       const d = r.dispatch;
+      const stopLabels = mergeLabels(d.stops.map((s) => ({ at: s, label: String(s.seq) })));
       const focus = selectedId === null || selectedId === d.id;
       const alpha = focus ? 1 : 0.25;
       const points: LatLng[] = [...(r.depot ? [r.depot] : []), ...d.stops, d.processor];
@@ -99,7 +116,7 @@ export function RouteMap({ routes, selectedId }: RouteMapProps) {
             }),
             text: focus
               ? new Text({
-                  text: `차고 ${d.vehicle.plate}`,
+                  text: `차고 ${depotLabels[placeKey(r.depot)]}`,
                   offsetY: -16,
                   font: 'bold 11px sans-serif',
                   fill: new Fill({ color: '#111827' }),
@@ -111,16 +128,17 @@ export function RouteMap({ routes, selectedId }: RouteMapProps) {
         src.addFeature(f);
       }
       for (const s of d.stops) {
+        const label = stopLabels[placeKey(s)];
         const f = new Feature(new Point(xy(s)));
         f.setStyle(
           new Style({
             image: new CircleStyle({
-              radius: focus ? 10 : 6,
+              radius: focus ? (label.length > 2 ? 13 : 10) : 6,
               fill: new Fill({ color: withAlpha(r.color, alpha) }),
               stroke: new Stroke({ color: '#fff', width: 2 }),
             }),
             text: focus
-              ? new Text({ text: String(s.seq), font: 'bold 11px sans-serif', fill: new Fill({ color: '#fff' }) })
+              ? new Text({ text: label, font: 'bold 11px sans-serif', fill: new Fill({ color: '#fff' }) })
               : undefined,
           }),
         );
