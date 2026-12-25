@@ -22,6 +22,8 @@ import { ManifestRequestForm } from "./manifest/components/ManifestRequestForm";
 import { ManifestDetailView } from "./manifest/components/ManifestDetailView";
 import { clearManifestUser, loadManifestUser } from "./manifest/session";
 import type { ManifestUser } from "./manifest/types";
+// 배차(W4) 화면
+import { DispatchBoard } from "./dispatch/components/DispatchBoard";
 
 export type ViewType =
   | "login"
@@ -39,7 +41,8 @@ export type ViewType =
   | "admin-dashboard" // ✅ 타입이 이미 잘 정의되어 있습니다.
   | "manifest-list" // 전자인계서: 역할별 첫 화면(목록)
   | "manifest-request" // 배출자 수거 요청
-  | "manifest-detail"; // 인계서 상세
+  | "manifest-detail" // 인계서 상세
+  | "dispatch-board"; // 배차 보드 (관리자·운반자)
 
 export interface Region {
   id: string;
@@ -91,6 +94,13 @@ function App() {
   );
   const [selectedManifestId, setSelectedManifestId] = useState<number | null>(null);
   const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
+  // 인계서 상세에서 뒤로 갈 화면(목록 또는 배차 보드)
+  const [detailBack, setDetailBack] = useState<"manifest-list" | "dispatch-board">("manifest-list");
+  const openManifest = (id: number, from: "manifest-list" | "dispatch-board") => {
+    setSelectedManifestId(id);
+    setDetailBack(from);
+    setCurrentView("manifest-detail");
+  };
 
   const enterManifest = (user: ManifestUser) => {
     setManifestUser(user);
@@ -204,8 +214,9 @@ const handleLoginSuccess = (nickname: string, role: string) => {
             user={manifestUser}
             filter={manifestFilter}
             onFilterChange={setManifestFilter}
-            onSelect={(id) => { setSelectedManifestId(id); setCurrentView("manifest-detail"); }}
+            onSelect={(id) => openManifest(id, "manifest-list")}
             onCreate={() => setCurrentView("manifest-request")}
+            onOpenDispatchBoard={() => setCurrentView("dispatch-board")}
           />
         </ManifestLayout>
       )}
@@ -219,7 +230,7 @@ const handleLoginSuccess = (nickname: string, role: string) => {
           onUserSwitched={enterManifest}
         >
           <ManifestRequestForm
-            onCreated={(id) => { setSelectedManifestId(id); setCurrentView("manifest-detail"); }}
+            onCreated={(id) => openManifest(id, "manifest-list")}
             onCancel={() => setCurrentView("manifest-list")}
           />
         </ManifestLayout>
@@ -230,11 +241,25 @@ const handleLoginSuccess = (nickname: string, role: string) => {
           key={`detail-${selectedManifestId}-${manifestEpoch}`}
           user={manifestUser}
           title={`인계서 #${selectedManifestId}`}
-          onBack={() => setCurrentView("manifest-list")}
+          onBack={() => setCurrentView(detailBack)}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
         >
           <ManifestDetailView id={selectedManifestId} user={manifestUser} />
+        </ManifestLayout>
+      )}
+
+      {manifestUser && currentView === "dispatch-board" && (
+        <ManifestLayout
+          key={`dispatch-${manifestEpoch}`}
+          user={manifestUser}
+          title="배차 보드"
+          wide
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+        >
+          <DispatchBoard user={manifestUser} onOpenManifest={(id) => openManifest(id, "dispatch-board")} />
         </ManifestLayout>
       )}
 

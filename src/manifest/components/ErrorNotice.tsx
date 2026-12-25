@@ -86,11 +86,19 @@ interface ErrorNoticeProps {
   error: unknown;
   onReload?: () => void;
   className?: string;
+  describe?: (err: unknown) => ErrorView; // 화면별 문구(예: 배차 보드). 기본은 인계서 문구
+  reloadLabel?: string;
 }
 
-export function ErrorNotice({ error, onReload, className = '' }: ErrorNoticeProps) {
+export function ErrorNotice({
+  error,
+  onReload,
+  className = '',
+  describe = describeError,
+  reloadLabel = '최신 상세 다시 불러오기',
+}: ErrorNoticeProps) {
   if (!error) return null;
-  const view = describeError(error);
+  const view = describe(error);
   const Icon = view.tone === 'forbidden' ? Lock : AlertCircle;
   return (
     <div role="alert" className={`border-2 rounded-xl p-4 flex items-start gap-3 ${TONE_STYLE[view.tone]} ${className}`}>
@@ -105,7 +113,7 @@ export function ErrorNotice({ error, onReload, className = '' }: ErrorNoticeProp
             className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-current rounded-lg text-sm font-semibold hover:bg-white/70"
           >
             <RefreshCw className="w-4 h-4" />
-            최신 상세 다시 불러오기
+            {reloadLabel}
           </button>
         )}
       </div>

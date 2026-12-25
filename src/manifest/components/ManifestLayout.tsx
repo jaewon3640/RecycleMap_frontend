@@ -13,10 +13,12 @@ interface ManifestLayoutProps {
   onBack?: () => void;
   onLogout: () => void;
   onUserSwitched: (user: ManifestUser) => void;
+  wide?: boolean; // 배차 보드처럼 넓은 화면
   children: ReactNode;
 }
 
-export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, children }: ManifestLayoutProps) {
+export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, wide = false, children }: ManifestLayoutProps) {
+  const width = wide ? 'max-w-7xl' : 'max-w-4xl';
   // 목 모드 전용: 데모 계정을 바로 바꿔 역할별 흐름(배출 → 배차 → 인수 → 계근)을 확인한다.
   const switchUser = async (email: string) => {
     const res = await login(email, '');
@@ -31,7 +33,7 @@ export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, 
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="bg-white border-b sticky top-0 z-10">
-        <div className="max-w-4xl mx-auto px-4 h-16 flex items-center gap-3">
+        <div className={`${width} mx-auto px-4 h-16 flex items-center gap-3`}>
           {onBack ? (
             <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-full transition-colors" aria-label="뒤로">
               <ArrowLeft className="w-6 h-6 text-gray-600" />
@@ -61,7 +63,7 @@ export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, 
 
         {USE_MOCK && (
           <div className="bg-amber-50 border-t border-amber-100">
-            <div className="max-w-4xl mx-auto px-4 py-2 flex flex-wrap items-center gap-2 text-xs text-amber-800">
+            <div className={`${width} mx-auto px-4 py-2 flex flex-wrap items-center gap-2 text-xs text-amber-800`}>
               <FlaskConical className="w-4 h-4" />
               <span className="font-bold">목 모드</span>
               <span className="text-amber-700">계정 바꾸기:</span>
@@ -89,7 +91,7 @@ export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, 
           </div>
         )}
       </header>
-      <main className="max-w-4xl mx-auto px-4 py-6">{children}</main>
+      <main className={`${width} mx-auto px-4 py-6`}>{children}</main>
     </div>
   );
 }

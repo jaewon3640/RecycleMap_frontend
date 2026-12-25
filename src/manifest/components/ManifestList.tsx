@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, FileText, Plus, Truck } from 'lucide-react';
+import { ChevronRight, FileText, Plus, Route, Truck } from 'lucide-react';
 import type { ManifestStatus, ManifestSummary, ManifestUser, UserRole } from '../types';
 import { MANIFEST_STATUSES } from '../types';
 import { STATUS_LABEL, formatDateTime, formatKg } from '../labels';
@@ -34,9 +34,10 @@ interface ManifestListProps {
   onFilterChange: (f: StatusFilter) => void;
   onSelect: (id: number) => void;
   onCreate: () => void;
+  onOpenDispatchBoard?: () => void; // 관리자·운반자: 배차 보드(W4)
 }
 
-export function ManifestList({ user, filter, onFilterChange, onSelect, onCreate }: ManifestListProps) {
+export function ManifestList({ user, filter, onFilterChange, onSelect, onCreate, onOpenDispatchBoard }: ManifestListProps) {
   const [items, setItems] = useState<ManifestSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -87,6 +88,15 @@ export function ManifestList({ user, filter, onFilterChange, onSelect, onCreate 
           >
             <Plus className="w-4 h-4" />
             수거 요청
+          </button>
+        )}
+        {onOpenDispatchBoard && (user.role === 'ADMIN' || user.role === 'TRANSPORTER_STAFF') && (
+          <button
+            onClick={onOpenDispatchBoard}
+            className="flex-shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 bg-gray-900 text-white font-bold rounded-xl shadow hover:shadow-lg transition-all"
+          >
+            <Route className="w-4 h-4" />
+            배차 보드
           </button>
         )}
       </div>

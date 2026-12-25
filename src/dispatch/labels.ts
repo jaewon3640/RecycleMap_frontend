@@ -1,0 +1,96 @@
+import { getApiError } from '../api';
+import { describeError, type ErrorView } from '../manifest/components/ErrorNotice';
+import type { DispatchStatus } from './types';
+
+export const DISPATCH_STATUS_LABEL: Record<DispatchStatus, string> = {
+  PLANNED: '계획',
+  CONFIRMED: '확정',
+  DONE: '완료',
+};
+
+export const DISPATCH_STATUS_STYLE: Record<DispatchStatus, string> = {
+  PLANNED: 'bg-sky-50 text-sky-700 border-sky-200',
+  CONFIRMED: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  DONE: 'bg-green-50 text-green-700 border-green-200',
+};
+
+// 차량별 경로 색 (지도·열 머리에서 같은 색). vehicle.id 기준으로 고정.
+const ROUTE_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#9333ea', '#0891b2', '#db2777', '#4b5563'];
+
+export function routeColor(vehicleId: number, vehicleIds: number[]): string {
+  const i = vehicleIds.indexOf(vehicleId);
+  return ROUTE_COLORS[(i >= 0 ? i : vehicleId) % ROUTE_COLORS.length];
+}
+
+export function formatKm(meters: number | null | undefined): string {
+  if (meters === null || meters === undefined) return '-';
+  return `${(meters / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} km`;
+}
+
+export function formatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// 오늘 날짜(로컬) YYYY-MM-DD
+export function todayString(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// 계약 W4 §3 오류를 배차 보드 문구로. 해당 없는 것은 W3 describeError로 넘긴다.
+// 409는 모두 "보고 있는 보드가 낡았을 수 있다"는 뜻이라, 용량 초과를 뺀 나머지에 다시 불러오기를 붙인다.
+export function describeDispatchError(err: unknown): ErrorView {
+  const { status, code, message } = getApiError(err);
+  switch (code) {
+    case 'CONCURRENT_MODIFICATION':
+      return {
+        tone: 'warn',
+        title: '다른 사용자가 먼저 변경했습니다',
+        message: '이 배차가 방금 다른 곳에서 바뀌었습니다. 보드를 다시 불러온 뒤 다시 시도하세요.',
+        needsReload: true,
+      };
+    case 'CAPACITY_EXCEEDED':
+      return {
+        tone: 'warn',
+        title: '차량 용량을 넘습니다',
+        message: message ?? '이 인계서를 넣으면 차량 용량을 넘습니다. 다른 차량을 고르거나 정지점을 빼세요.',
+        needsReload: false,
+      };
+    case 'ALREADY_DISPATCHED':
+      return {
+        tone: 'warn',
+        title: '이미 배차된 건입니다',
+        message: message ?? '다른 배차에 이미 들어 있습니다. 보드를 다시 불러와 확인하세요.',
+        needsReload: true,
+      };
+    case 'ILLEGAL_TRANSITION':
+      return {
+        tone: 'warn',
+        title: '지금 상태에서는 할 수 없는 작업입니다',
+        message: message ?? '확정된 배차는 수정할 수 없습니다. 보드를 다시 불러오세요.',
+        needsReload: true,
+      };
+    case 'NOTHING_TO_DISPATCH':
+      return {
+        tone: 'warn',
+        title: '배차할 수거 요청이 없습니다',
+        message: message ?? '이 처리 회사로 가는 미배정 수거 요청이 없습니다.',
+        needsReload: false,
+      };
+    case 'DISPATCH_NOT_FOUND':
+    case 'VEHICLE_NOT_FOUND':
+      return {
+        tone: 'error',
+        title: code === 'DISPATCH_NOT_FOUND' ? '배차를 찾을 수 없습니다' : '차량을 찾을 수 없습니다',
+        message: message ?? '삭제되었거나 없는 항목입니다.',
+        needsReload: true,
+      };
+  }
+  if (status === 404) {
+    return { tone: 'error', title: '찾을 수 없습니다', message: message ?? '없는 항목입니다.', needsReload: true };
+  }
+  return describeError(err);
+}
