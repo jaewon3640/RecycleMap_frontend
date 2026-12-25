@@ -1,0 +1,78 @@
+import type { CompanyRole, ManifestStatus, UserRole } from './types';
+
+export const STATUS_LABEL: Record<ManifestStatus, string> = {
+  REQUESTED: '수거 요청',
+  ASSIGNED: '배차 완료',
+  IN_TRANSIT: '운반 중',
+  RECEIVED: '입고(계근 완료)',
+  PROCESSED: '처리 완료',
+  CANCELLED: '취소',
+  REJECTED: '반려',
+};
+
+export const STATUS_STYLE: Record<ManifestStatus, string> = {
+  REQUESTED: 'bg-sky-50 text-sky-700 border-sky-200',
+  ASSIGNED: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  IN_TRANSIT: 'bg-amber-50 text-amber-700 border-amber-200',
+  RECEIVED: 'bg-teal-50 text-teal-700 border-teal-200',
+  PROCESSED: 'bg-green-50 text-green-700 border-green-200',
+  CANCELLED: 'bg-gray-100 text-gray-500 border-gray-200',
+  REJECTED: 'bg-red-50 text-red-700 border-red-200',
+};
+
+// 전이 버튼 문구 (목적 상태 기준)
+export const TRANSITION_LABEL: Partial<Record<ManifestStatus, string>> = {
+  ASSIGNED: '운반자 배정',
+  IN_TRANSIT: '인수 (운반 시작)',
+  PROCESSED: '처리 완료',
+  REJECTED: '반려',
+  CANCELLED: '요청 취소',
+};
+
+export const USER_ROLE_LABEL: Record<UserRole, string> = {
+  EMITTER_STAFF: '배출자',
+  TRANSPORTER_STAFF: '운반자',
+  PROCESSOR_STAFF: '처리자',
+  ADMIN: '관리자',
+};
+
+export const COMPANY_ROLE_LABEL: Record<CompanyRole, string> = {
+  EMITTER: '배출',
+  TRANSPORTER: '운반',
+  PROCESSOR: '처리',
+};
+
+export function formatKg(kg: number | null | undefined): string {
+  if (kg === null || kg === undefined) return '-';
+  return `${kg.toLocaleString('ko-KR', { maximumFractionDigits: 1 })} kg`;
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ko-KR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+// 계약 형식(ISO-8601 + 오프셋, 예: 2026-12-25T10:00:00+09:00)으로 변환
+export function toOffsetIso(date: Date): string {
+  const pad = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, '0');
+  const offsetMin = -date.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` +
+    `${sign}${pad(offsetMin / 60)}:${pad(offsetMin % 60)}`
+  );
+}
+
+// <input type="datetime-local"> 값 (YYYY-MM-DDTHH:mm)
+export function toDateTimeLocalValue(date: Date): string {
+  return toOffsetIso(date).slice(0, 16);
+}

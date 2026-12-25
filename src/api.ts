@@ -22,6 +22,7 @@ function forceLogout() {
   localStorage.removeItem('userEmail');
   localStorage.removeItem('userRole');
   localStorage.removeItem('nickname');
+  localStorage.removeItem('manifestUser'); // 전자인계서 사용자(역할·회사)
   window.location.href = '/';
 }
 
@@ -108,19 +109,34 @@ api.interceptors.response.use(
   }
 );
 
-// ───────────────── 403(권한 없음) 판별 헬퍼 ─────────────────
+// ───────────────── 오류 응답 판별 헬퍼 ─────────────────
+// 백엔드 ErrorCode 본문: {"code":"...","message":"..."}
+
+export interface ApiErrorInfo {
+  status: number | null; // 응답이 없으면(네트워크 오류) null
+  code: string | null;
+  message: string | null;
+}
+
+export function getApiError(err: unknown): ApiErrorInfo {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as { code?: unknown; message?: unknown } | undefined;
+    const code = typeof data?.code === 'string' ? data.code : null;
+    const message =
+      typeof data?.message === 'string' && data.message.trim() ? data.message : null;
+    return { status: err.response?.status ?? null, code, message };
+  }
+  return { status: null, code: null, message: null };
+}
+
 // 403 은 토큰은 유효하지만 권한이 부족한 경우 → refresh/로그아웃 대상이 아님.
 // 백엔드 본문: {"code":"ACCESS_DENIED","message":"..."}
 export function isForbidden(err: unknown): boolean {
-  return axios.isAxiosError(err) && err.response?.status === 403;
+  return getApiError(err).status === 403;
 }
 
 export function getForbiddenMessage(err: unknown): string {
-  if (axios.isAxiosError(err)) {
-    const message = (err.response?.data as { message?: unknown } | undefined)?.message;
-    if (typeof message === 'string' && message.trim()) return message;
-  }
-  return '권한이 없습니다.';
+  return getApiError(err).message ?? '권한이 없습니다.';
 }
 
 export default api;

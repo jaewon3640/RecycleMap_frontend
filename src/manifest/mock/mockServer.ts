@@ -1,0 +1,469 @@
+// 전자인계서 API 목(mock) 서버.
+// VITE_USE_MOCK=true 일 때만 manifestApi.ts가 이 모듈을 쓴다.
+// 계약(w3-api-contract.md)의 전이 규칙·권한·오류 응답을 흉내 내서 화면 흐름을 확인하는 용도다.
+import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
+import type {
+  Company,
+  CompanyRole,
+  CreateManifestRequest,
+  HistoryEntry,
+  IdName,
+  ListManifestsParams,
+  LoginResponse,
+  ManifestDetail,
+  ManifestErrorCode,
+  ManifestPage,
+  ManifestStatus,
+  ManifestSummary,
+  ManifestUser,
+  TransitionRequest,
+  WasteType,
+  Weighing,
+  WeighingRequest,
+} from '../types';
+import { loadManifestUser } from '../session';
+import { toOffsetIso } from '../labels';
+
+// ───────────── 시드 데이터 (계약 §6: 회사 역할별 2곳, 역할별 계정 1개 + 관리자) ─────────────
+const COMPANIES: Company[] = [
+  { id: 10, name: 'OO제조', role: 'EMITTER', district: '수원시 장안구' },
+  { id: 11, name: '△△화학', role: 'EMITTER', district: '화성시' },
+  { id: 20, name: 'OO운수', role: 'TRANSPORTER', district: '수원시 권선구' },
+  { id: 21, name: '△△물류', role: 'TRANSPORTER', district: '오산시' },
+  { id: 30, name: 'OO자원', role: 'PROCESSOR', district: '용인시 처인구' },
+  { id: 31, name: '△△환경', role: 'PROCESSOR', district: '평택시' },
+];
+
+const WASTE_TYPES: WasteType[] = [
+  { id: 1, code: '51-01', name: '폐합성수지' },
+  { id: 2, code: '51-02', name: '폐합성고무' },
+  { id: 3, code: '51-03', name: '폐목재' },
+  { id: 4, code: '51-04', name: '폐금속류' },
+  { id: 5, code: '51-05', name: '폐지' },
+];
+
+export interface MockAccount {
+  email: string;
+  user: ManifestUser;
+}
+
+function companyRef(id: number) {
+  const c = COMPANIES.find((x) => x.id === id)!;
+  return { id: c.id, name: c.name, role: c.role };
+}
+
+export const MOCK_ACCOUNTS: MockAccount[] = [
+  {
+    email: 'emitter@demo.com',
+    user: { id: 1, name: '홍길동', role: 'EMITTER_STAFF', company: companyRef(10) },
+  },
+  {
+    email: 'transporter@demo.com',
+    user: { id: 2, name: '김운반', role: 'TRANSPORTER_STAFF', company: companyRef(20) },
+  },
+  {
+    email: 'processor@demo.com',
+    user: { id: 3, name: '이처리', role: 'PROCESSOR_STAFF', company: companyRef(30) },
+  },
+  { email: 'admin@demo.com', user: { id: 4, name: '박관리', role: 'ADMIN', company: null } },
+];
+
+// 다른 회사(△△화학) 소속 인계서 — 배출자(OO제조)가 열면 403을 확인할 수 있다.
+export const MOCK_FOREIGN_MANIFEST_ID = 101;
+
+// ───────────── 저장소 (sessionStorage에 보관해 새로고침에도 유지) ─────────────
+interface StoredManifest {
+  id: number;
+  status: ManifestStatus;
+  wasteTypeId: number;
+  emitterId: number;
+  transporterId: number | null;
+  processorId: number;
+  declaredKg: number;
+  memo: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  weighing: Weighing | null;
+  history: HistoryEntry[];
+}
+
+interface MockDb {
+  seq: number;
+  manifests: StoredManifest[];
+}
+
+const STORAGE_KEY = 'mockManifestDb.v1';
+const LATENCY_MS = 250;
+
+function actorOf(userId: number): IdName {
+  const acc = MOCK_ACCOUNTS.find((a) => a.user.id === userId);
+  return acc ? { id: acc.user.id, name: acc.user.name } : { id: userId, name: `사용자${userId}` };
+}
+
+function minutesAgo(min: number): string {
+  return toOffsetIso(new Date(Date.now() - min * 60_000));
+}
+
+// 시드: 상태별 인계서를 고루 만든다. path는 거쳐 온 상태 순서.
+function seed(): MockDb {
+  const manifests: StoredManifest[] = [];
+  let id = MOCK_FOREIGN_MANIFEST_ID;
+
+  const make = (
+    emitterId: number,
+    processorId: number,
+    wasteTypeId: number,
+    declaredKg: number,
+    path: ManifestStatus[],
+    opts: { transporterId?: number; memo?: string; rejectMemo?: string; gross?: number; tare?: number } = {},
+  ) => {
+    const startMin = 60 * 24 * 3 - manifests.length * 120;
+    const actorFor = (to: ManifestStatus): number => {
+      switch (to) {
+        case 'REQUESTED':
+          return emitterId === 10 ? 1 : 99;
+        case 'ASSIGNED':
+          return 4;
+        case 'IN_TRANSIT':
+          return opts.transporterId === 20 ? 2 : 98;
+        case 'CANCELLED':
+          return emitterId === 10 ? 1 : 4;
+        default:
+          return processorId === 30 ? 3 : 97;
+      }
+    };
+    const history: HistoryEntry[] = path.map((to, i) => ({
+      from: i === 0 ? null : path[i - 1],
+      to,
+      actor: actorOf(actorFor(to)),
+      at: minutesAgo(startMin - i * 30),
+      memo: to === 'REJECTED' ? opts.rejectMemo ?? '이물질 혼입' : null,
+    }));
+    const status = path[path.length - 1];
+    const weighed = path.includes('RECEIVED');
+    const gross = opts.gross ?? 15200;
+    const tare = opts.tare ?? 14000;
+    const receivedAt = history.find((h) => h.to === 'RECEIVED')?.at;
+    manifests.push({
+      id: id++,
+      status,
+      wasteTypeId,
+      emitterId,
+      transporterId: opts.transporterId ?? null,
+      processorId,
+      declaredKg,
+      memo: opts.memo ?? null,
+      version: path.length - 1,
+      createdAt: history[0].at,
+      updatedAt: history[history.length - 1].at,
+      weighing:
+        weighed && receivedAt
+          ? { grossKg: gross, tareKg: tare, netKg: round1(gross - tare), weighedAt: receivedAt, source: 'MANUAL', scaleId: null }
+          : null,
+      history,
+    });
+  };
+
+  const P = ['REQUESTED', 'ASSIGNED', 'IN_TRANSIT', 'RECEIVED', 'PROCESSED'] as ManifestStatus[];
+  // 101: 다른 회사(△△화학 → △△환경) 인계서
+  make(11, 31, 2, 800, P.slice(0, 3), { transporterId: 21 });
+  make(10, 30, 1, 1200, P.slice(0, 5), { transporterId: 20, memo: '2층 하역장' });
+  make(10, 30, 3, 950, P.slice(0, 4), { transporterId: 20, gross: 14950, tare: 14000 });
+  make(10, 30, 1, 1200, ['REQUESTED', 'ASSIGNED', 'IN_TRANSIT', 'RECEIVED', 'REJECTED'], {
+    transporterId: 20,
+    gross: 15100,
+    tare: 14000,
+  });
+  make(10, 31, 5, 400, ['REQUESTED', 'CANCELLED']);
+  make(10, 30, 4, 2100, P.slice(0, 3), { transporterId: 20, memo: '지게차 필요' });
+  make(10, 30, 1, 1500, P.slice(0, 3), { transporterId: 20 });
+  make(10, 30, 2, 700, P.slice(0, 2), { transporterId: 20 });
+  make(10, 31, 3, 1800, P.slice(0, 2), { transporterId: 21 });
+  make(10, 30, 5, 600, P.slice(0, 1), { memo: '정문 경비실 연락' });
+  make(10, 31, 1, 1300, P.slice(0, 1));
+  make(11, 30, 4, 900, P.slice(0, 1));
+  make(10, 30, 1, 1100, P.slice(0, 1));
+
+  return { seq: id, manifests };
+}
+
+function loadDb(): MockDb {
+  const raw = sessionStorage.getItem(STORAGE_KEY);
+  if (raw) {
+    try {
+      return JSON.parse(raw) as MockDb;
+    } catch {
+      /* 손상되면 새로 시드 */
+    }
+  }
+  const db = seed();
+  saveDb(db);
+  return db;
+}
+
+function saveDb(db: MockDb): void {
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+}
+
+export function resetMockDb(): void {
+  sessionStorage.removeItem(STORAGE_KEY);
+}
+
+// ───────────── 오류 흉내 (axios 오류 형태로 던져 화면의 오류 처리 경로를 그대로 탄다) ─────────────
+function fail(status: number, code: ManifestErrorCode | 'UNAUTHORIZED', message: string): never {
+  const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
+  throw new AxiosError(message, `ERR_${status}`, config, null, {
+    status,
+    statusText: code,
+    data: { code, message },
+    headers: {},
+    config,
+  });
+}
+
+function delay<T>(fn: () => T): Promise<T> {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        resolve(fn());
+      } catch (e) {
+        reject(e);
+      }
+    }, LATENCY_MS);
+  });
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+function currentUser(): ManifestUser {
+  const u = loadManifestUser();
+  if (!u) fail(401, 'UNAUTHORIZED', '로그인이 필요합니다.');
+  return u;
+}
+
+function isParty(u: ManifestUser, m: StoredManifest): boolean {
+  if (u.role === 'ADMIN') return true;
+  const cid = u.company?.id;
+  return cid !== undefined && (m.emitterId === cid || m.transporterId === cid || m.processorId === cid);
+}
+
+function findOr404(db: MockDb, id: number): StoredManifest {
+  const m = db.manifests.find((x) => x.id === id);
+  if (!m) fail(404, 'MANIFEST_NOT_FOUND', `인계서 #${id}를 찾을 수 없습니다.`);
+  return m;
+}
+
+function companyIdName(id: number): IdName {
+  const c = COMPANIES.find((x) => x.id === id);
+  return c ? { id: c.id, name: c.name } : { id, name: `회사${id}` };
+}
+
+// 상태 그래프 (계약 §2). RECEIVED는 /weighing으로만 간다.
+const NEXT: Record<ManifestStatus, ManifestStatus[]> = {
+  REQUESTED: ['ASSIGNED', 'CANCELLED'],
+  ASSIGNED: ['IN_TRANSIT', 'CANCELLED'],
+  IN_TRANSIT: ['RECEIVED'],
+  RECEIVED: ['PROCESSED', 'REJECTED'],
+  PROCESSED: [],
+  CANCELLED: [],
+  REJECTED: [],
+};
+
+// 전이별 허용 역할 + 회사 조건
+function roleAllows(u: ManifestUser, m: StoredManifest, to: ManifestStatus): boolean {
+  const cid = u.company?.id;
+  switch (to) {
+    case 'ASSIGNED':
+      return u.role === 'ADMIN';
+    case 'IN_TRANSIT':
+      return u.role === 'TRANSPORTER_STAFF' && cid === m.transporterId;
+    case 'RECEIVED':
+    case 'PROCESSED':
+    case 'REJECTED':
+      return u.role === 'PROCESSOR_STAFF' && cid === m.processorId;
+    case 'CANCELLED':
+      return u.role === 'ADMIN' || (u.role === 'EMITTER_STAFF' && cid === m.emitterId);
+    default:
+      return false;
+  }
+}
+
+function toSummary(m: StoredManifest): ManifestSummary {
+  return {
+    id: m.id,
+    status: m.status,
+    wasteType: WASTE_TYPES.find((w) => w.id === m.wasteTypeId)!,
+    emitter: companyIdName(m.emitterId),
+    transporter: m.transporterId === null ? null : companyIdName(m.transporterId),
+    processor: companyIdName(m.processorId),
+    declaredKg: m.declaredKg,
+    netKg: m.weighing?.netKg ?? null,
+    createdAt: m.createdAt,
+    updatedAt: m.updatedAt,
+  };
+}
+
+function toDetail(m: StoredManifest, u: ManifestUser): ManifestDetail {
+  const allowedTransitions = NEXT[m.status].filter((to) => to !== 'RECEIVED' && roleAllows(u, m, to));
+  const canWeigh = m.status === 'IN_TRANSIT' && !m.weighing && roleAllows(u, m, 'RECEIVED');
+  return {
+    ...toSummary(m),
+    version: m.version,
+    memo: m.memo,
+    weighing: m.weighing,
+    history: m.history,
+    allowedTransitions,
+    ...(canWeigh ? { canWeigh: true } : {}),
+  };
+}
+
+function applyTransition(m: StoredManifest, to: ManifestStatus, actor: ManifestUser, memo: string | null) {
+  const at = toOffsetIso(new Date());
+  m.history.push({ from: m.status, to, actor: { id: actor.id, name: actor.name }, at, memo });
+  m.status = to;
+  m.version += 1;
+  m.updatedAt = at;
+}
+
+// ───────────── API 흉내 ─────────────
+export const mockServer = {
+  login(email: string): Promise<LoginResponse> | null {
+    const acc = MOCK_ACCOUNTS.find((a) => a.email === email.trim().toLowerCase());
+    if (!acc) return null; // 데모 계정이 아니면 실제 백엔드로 보낸다
+    return delay(() => ({
+      accessToken: `mock-access-${acc.user.id}`,
+      refreshToken: `mock-refresh-${acc.user.id}`,
+      user: acc.user,
+    }));
+  },
+
+  listManifests(params: ListManifestsParams): Promise<ManifestPage> {
+    return delay(() => {
+      const u = currentUser();
+      const size = Math.min(Math.max(params.size ?? 20, 1), 100);
+      const after = params.cursor ? Number(atob(params.cursor)) : Infinity;
+      const rows = loadDb()
+        .manifests.filter((m) => isParty(u, m))
+        .filter((m) => !params.status || m.status === params.status)
+        .sort((a, b) => b.id - a.id)
+        .filter((m) => m.id < after);
+      const page = rows.slice(0, size);
+      const nextCursor = rows.length > size ? btoa(String(page[page.length - 1].id)) : null;
+      return { items: page.map(toSummary), nextCursor };
+    });
+  },
+
+  getManifest(id: number): Promise<ManifestDetail> {
+    return delay(() => {
+      const u = currentUser();
+      const m = findOr404(loadDb(), id);
+      if (!isParty(u, m)) fail(403, 'ACCESS_DENIED', '이 인계서의 당사자가 아닙니다.');
+      return toDetail(m, u);
+    });
+  },
+
+  createManifest(body: CreateManifestRequest): Promise<ManifestDetail> {
+    return delay(() => {
+      const u = currentUser();
+      if (u.role !== 'EMITTER_STAFF' || !u.company) fail(403, 'ACCESS_DENIED', '배출자만 수거를 요청할 수 있습니다.');
+      if (!WASTE_TYPES.some((w) => w.id === body.wasteTypeId)) fail(400, 'INVALID_INPUT', '폐기물 종류를 선택하세요.');
+      if (!(body.declaredKg > 0)) fail(400, 'INVALID_INPUT', '신고 무게는 0보다 커야 합니다.');
+      if (!COMPANIES.some((c) => c.id === body.processorId && c.role === 'PROCESSOR'))
+        fail(400, 'INVALID_INPUT', '처리 회사를 선택하세요.');
+      const db = loadDb();
+      const at = toOffsetIso(new Date());
+      const m: StoredManifest = {
+        id: db.seq++,
+        status: 'REQUESTED',
+        wasteTypeId: body.wasteTypeId,
+        emitterId: u.company.id,
+        transporterId: null,
+        processorId: body.processorId,
+        declaredKg: round1(body.declaredKg),
+        memo: body.memo,
+        version: 0,
+        createdAt: at,
+        updatedAt: at,
+        weighing: null,
+        history: [{ from: null, to: 'REQUESTED', actor: { id: u.id, name: u.name }, at, memo: null }],
+      };
+      db.manifests.push(m);
+      saveDb(db);
+      return toDetail(m, u);
+    });
+  },
+
+  transition(id: number, body: TransitionRequest): Promise<ManifestDetail> {
+    return delay(() => {
+      const u = currentUser();
+      const db = loadDb();
+      const m = findOr404(db, id);
+      if (!isParty(u, m)) fail(403, 'ACCESS_DENIED', '이 인계서의 당사자가 아닙니다.');
+      if (body.to === 'RECEIVED' || !NEXT[m.status].includes(body.to))
+        fail(409, 'ILLEGAL_TRANSITION', `${m.status}에서 ${body.to}(으)로 바꿀 수 없습니다.`);
+      if (!roleAllows(u, m, body.to)) fail(403, 'ACCESS_DENIED', '이 전이를 할 권한이 없습니다.');
+      if (body.to === 'ASSIGNED') {
+        if (!COMPANIES.some((c) => c.id === body.transporterId && c.role === 'TRANSPORTER'))
+          fail(400, 'INVALID_INPUT', '운반 회사(transporterId)를 지정하세요.');
+      }
+      if (body.to === 'REJECTED' && !body.memo?.trim()) fail(400, 'INVALID_INPUT', '반려 사유(memo)를 입력하세요.');
+      if (body.version !== m.version)
+        fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 인계서를 변경했습니다.');
+      if (body.to === 'ASSIGNED') m.transporterId = body.transporterId;
+      applyTransition(m, body.to, u, body.memo?.trim() || null);
+      saveDb(db);
+      return toDetail(m, u);
+    });
+  },
+
+  weigh(id: number, body: WeighingRequest): Promise<ManifestDetail> {
+    return delay(() => {
+      const u = currentUser();
+      const db = loadDb();
+      const m = findOr404(db, id);
+      if (!isParty(u, m)) fail(403, 'ACCESS_DENIED', '이 인계서의 당사자가 아닙니다.');
+      if (!roleAllows(u, m, 'RECEIVED')) fail(403, 'ACCESS_DENIED', '지정된 처리 회사만 계근할 수 있습니다.');
+      if (m.weighing) fail(409, 'ALREADY_WEIGHED', '이미 계근된 인계서입니다.');
+      if (m.status !== 'IN_TRANSIT') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 상태에서는 계근할 수 없습니다.`);
+      const { grossKg, tareKg } = body;
+      if (!Number.isFinite(grossKg) || !Number.isFinite(tareKg) || !body.weighedAt)
+        fail(400, 'INVALID_INPUT', '총중량, 공차중량, 계근 시각을 모두 입력하세요.');
+      if (grossKg < 0 || tareKg < 0) fail(400, 'INVALID_INPUT', '무게는 음수일 수 없습니다.');
+      if (tareKg > grossKg) fail(400, 'INVALID_INPUT', '공차중량(tare)이 총중량(gross)보다 클 수 없습니다.');
+      if (body.version !== m.version)
+        fail(409, 'CONCURRENT_MODIFICATION', '다른 사용자가 먼저 이 인계서를 변경했습니다.');
+      m.weighing = {
+        grossKg: round1(grossKg),
+        tareKg: round1(tareKg),
+        netKg: round1(grossKg - tareKg),
+        weighedAt: body.weighedAt,
+        source: 'MANUAL',
+        scaleId: null,
+      };
+      applyTransition(m, 'RECEIVED', u, null);
+      saveDb(db);
+      return toDetail(m, u);
+    });
+  },
+
+  listWasteTypes(): Promise<WasteType[]> {
+    return delay(() => WASTE_TYPES);
+  },
+
+  listCompanies(role: CompanyRole): Promise<Company[]> {
+    return delay(() => COMPANIES.filter((c) => c.role === role));
+  },
+
+  // ── 화면 확인용 도구 (실제 API 아님) ──
+  // 다른 사용자가 먼저 바꾼 것처럼 version만 올린다 → 다음 전이·계근이 409 CONCURRENT_MODIFICATION.
+  simulateConcurrentEdit(id: number): void {
+    const db = loadDb();
+    const m = db.manifests.find((x) => x.id === id);
+    if (!m) return;
+    m.version += 1;
+    saveDb(db);
+  },
+};
