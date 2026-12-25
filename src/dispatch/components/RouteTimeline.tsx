@@ -1,7 +1,7 @@
 import { Clock } from 'lucide-react';
 import { formatWindow } from '../../manifest/labels';
 import type { Dispatch, RouteStop, Vehicle } from '../types';
-import { formatMinutes, formatTime, lateMinutes, minuteOfRun, toMinutes } from '../labels';
+import { formatMinutes, formatTime, lateMinutes, minuteOfRun, processorLateMinutes, toMinutes } from '../labels';
 
 export interface TimelineRow {
   vehicle: Vehicle; // 근무 시간은 GET /api/vehicles 에만 있다
@@ -14,6 +14,7 @@ const SERVICE = '#2563eb';
 const WAIT = '#d97706';
 const LATE = '#dc2626';
 const WINDOW = '#dbeafe';
+const ARRIVAL = '#111827';
 
 // 차량별 가로 막대 타임라인 (§4e). 윗줄은 차량의 하루, 아랫줄은 정지점마다 시간창과 도착·대기·상차.
 // 같은 시각이 차량 카드에 글자로도 나온다.
@@ -29,6 +30,7 @@ export function RouteTimeline({ rows, selectedId }: { rows: TimelineRow[]; selec
       toMinutes(s.window.close),
       minuteOfRun(s.departure, dispatch.date),
     ]),
+    ...(dispatch.processorArrival ? [minuteOfRun(dispatch.processorArrival, dispatch.date)] : []),
   ]);
   const from = Math.floor(Math.min(...points) / 60) * 60;
   const to = Math.ceil(Math.max(...points) / 60) * 60;
@@ -52,7 +54,8 @@ export function RouteTimeline({ rows, selectedId }: { rows: TimelineRow[]; selec
           <Legend color={SERVICE} label="상차" />
           <Legend color={WINDOW} label="시간창" />
           <Legend color="#e5e7eb" label="차량 근무 시간" />
-          <Legend color={LATE} label="마감보다 늦음" />
+          <Legend color={ARRIVAL} label="처리시설 도착" mark />
+          <Legend color={LATE} label="마감·근무 종료보다 늦음" />
         </ul>
       </div>
 
@@ -75,6 +78,12 @@ export function RouteTimeline({ rows, selectedId }: { rows: TimelineRow[]; selec
             {shown.map(({ vehicle, dispatch, color }) => {
               const shift = [toMinutes(vehicle.shiftStart), toMinutes(vehicle.shiftEnd)] as const;
               const at = (iso: string) => minuteOfRun(iso, dispatch.date);
+              const end = dispatch.processorArrival;
+              const endLate = end ? processorLateMinutes(end, dispatch.date, vehicle.shiftEnd) : 0;
+              const endTitle = end
+                ? `${dispatch.processor.name} 도착 ${formatTime(end)}${endLate > 0 ? ` (근무 종료보다 ${formatMinutes(endLate)} 늦음)` : ''}`
+                : '';
+              const lastStop = dispatch.stops[dispatch.stops.length - 1];
               return (
                 <div key={dispatch.id} role="group" aria-label={`${vehicle.plate} 타임라인`}>
                   <div className="flex items-center">
@@ -106,6 +115,15 @@ export function RouteTimeline({ rows, selectedId }: { rows: TimelineRow[]; selec
                       {dispatch.stops.map((s) => (
                         <StopBars key={s.manifestId} stop={s} at={at} span={span} late={lateMinutes(s, dispatch.date)} showSeq />
                       ))}
+                      {end && (
+                        <>
+                          <div
+                            className="absolute top-1/2 -mt-px h-0.5 bg-gray-400"
+                            style={span(at(lastStop.departure), at(end))}
+                          />
+                          <ArrivalMark left={left(at(end))} late={endLate > 0} title={endTitle} />
+                        </>
+                      )}
                     </Track>
                   </div>
 
@@ -128,6 +146,17 @@ export function RouteTimeline({ rows, selectedId }: { rows: TimelineRow[]; selec
                         </li>
                       );
                     })}
+                    {end && (
+                      <li className="flex items-center" title={endTitle}>
+                        <span className="w-40 flex-shrink-0 pr-3 text-[11px] text-gray-600 truncate">
+                          {formatTime(end)} {endLate === 0 && dispatch.processor.name} 도착
+                          {endLate > 0 && <b className="text-red-600"> {formatMinutes(endLate)} 늦음</b>}
+                        </span>
+                        <Track hours={hours} left={left} className="h-3.5">
+                          <ArrivalMark left={left(at(end))} late={endLate > 0} title={endTitle} />
+                        </Track>
+                      </li>
+                    )}
                   </ol>
                 </div>
               );
@@ -137,7 +166,7 @@ export function RouteTimeline({ rows, selectedId }: { rows: TimelineRow[]; selec
       )}
       {shown.length > 0 && (
         <p className="text-xs text-gray-500">
-          막대에 마우스를 올리면 시각이 나옵니다. 마지막 정지점에서 처리시설까지의 이동은 그리지 않습니다.
+          막대에 마우스를 올리면 시각이 나옵니다. 차량 줄은 차고 출발부터 처리시설 도착까지입니다.
         </p>
       )}
     </section>
@@ -213,10 +242,22 @@ function StopBars({
   );
 }
 
-function Legend({ color, label, thin = false }: { color: string; label: string; thin?: boolean }) {
+// 처리시설 도착: 걸린 시간이 없는 한 시점이라 막대 대신 마름모로 찍는다
+function ArrivalMark({ left, late, title }: { left: string; late: boolean; title: string }) {
+  return (
+    <div
+      data-kind="processor-arrival"
+      title={title}
+      className="absolute top-1/2 w-2.5 h-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-white"
+      style={{ left, background: late ? LATE : ARRIVAL }}
+    />
+  );
+}
+
+function Legend({ color, label, thin = false, mark = false }: { color: string; label: string; thin?: boolean; mark?: boolean }) {
   return (
     <li className="flex items-center gap-1">
-      <span className={`w-4 rounded-sm ${thin ? 'h-0.5' : 'h-2.5'}`} style={{ background: color }} />
+      <span className={mark ? 'w-2 h-2 mx-1 rotate-45' : `w-4 rounded-sm ${thin ? 'h-0.5' : 'h-2.5'}`} style={{ background: color }} />
       {label}
     </li>
   );

@@ -43,6 +43,11 @@ export function lateMinutes(stop: RouteStop, date: string): number {
   return Math.max(0, Math.round(minuteOfRun(stop.arrival, date) - toMinutes(stop.window.close)));
 }
 
+// 처리시설 도착이 차량 근무 종료를 넘긴 분. 이것도 시간창을 끄고 짠 배차에서만 0보다 클 수 있다.
+export function processorLateMinutes(arrival: string, date: string, shiftEnd: string): number {
+  return Math.max(0, Math.round(minuteOfRun(arrival, date) - toMinutes(shiftEnd)));
+}
+
 export function formatMinutes(min: number): string {
   const h = Math.floor(min / 60);
   const m = Math.round(min % 60);

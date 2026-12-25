@@ -2,7 +2,7 @@ import { CheckCircle2, MapPin, Plus, Truck, X } from 'lucide-react';
 import { formatKg, formatWindow } from '../../manifest/labels';
 import { USE_MOCK } from '../../manifest/manifestApi';
 import type { Dispatch, Vehicle } from '../types';
-import { DISPATCH_STATUS_LABEL, DISPATCH_STATUS_STYLE, formatKm, formatMinutes, formatTime, lateMinutes } from '../labels';
+import { DISPATCH_STATUS_LABEL, DISPATCH_STATUS_STYLE, formatKm, formatMinutes, formatTime, lateMinutes, processorLateMinutes } from '../labels';
 
 interface VehicleCardProps {
   vehicle: Vehicle;
@@ -39,6 +39,8 @@ export function VehicleCard({
   const kg = dispatch?.assignedKg ?? 0;
   const pct = cap > 0 ? Math.min(100, (kg / cap) * 100) : 0;
   const editable = dispatch?.status === 'PLANNED';
+  const arrival = dispatch?.processorArrival ?? null;
+  const arrivalLate = dispatch && arrival ? processorLateMinutes(arrival, dispatch.date, vehicle.shiftEnd) : 0;
 
   return (
     <section
@@ -162,6 +164,14 @@ export function VehicleCard({
                 )}
               </li>
             ))}
+            {arrival && (
+              <li className="px-2 py-1.5 text-xs text-gray-500">
+                {dispatch.processor.name} 도착 {formatTime(arrival)}
+                {arrivalLate > 0 && (
+                  <span className="font-semibold text-red-600"> · 근무 종료보다 {formatMinutes(arrivalLate)} 늦음</span>
+                )}
+              </li>
+            )}
           </ol>
         )}
       </div>

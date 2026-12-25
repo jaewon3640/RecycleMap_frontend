@@ -1,5 +1,5 @@
 // 배차 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 dispatchApi.ts가 쓴다.
-// 계약(w4-api-contract.md §2·§3·§4·§4b·§4c·§4d·§4e)의 권한·용량·상태·version 규칙과 오류 응답을 흉내 낸다.
+// 계약(w4-api-contract.md §2·§3·§4·§4b·§4c·§4d·§4e·§4f)의 권한·용량·상태·version 규칙과 오류 응답을 흉내 낸다.
 // 인계서는 W3 목(src/manifest/mock/mockServer.ts)의 저장소를 같이 쓴다 → 확정하면 W3 상세에서 ASSIGNED로 보인다.
 //
 // 자동 배차 알고리즘은 화면 확인용 근사다(실제 백엔드: Clarke-Wright Savings → 2-opt + relocate).
@@ -223,6 +223,7 @@ function toVehicle(v: StoredVehicle): Vehicle {
 // ───────────── 시간 계산 (§4e: 차량 근무 시작에 차고 출발 → 도착 → 대기 → 상차 → 출발) ─────────────
 interface Schedule {
   stops: Array<{ arrival: number; serviceStart: number; departure: number }>; // 자정부터 분
+  endArrival: number | null; // 처리시설 도착(§4f-4). 정지점이 없으면 null
   violation: string | null; // 처음 어긴 곳의 안내. null이면 시간창을 모두 지킨다
 }
 
@@ -253,13 +254,13 @@ function scheduleOf(v: StoredVehicle, ids: number[], end: LatLng, ms: Map<number
     here = p;
     return { arrival, serviceStart, departure: now };
   });
-  if (ids.length > 0 && violation === null) {
-    const endArrival = now + travelMinutes(here, end);
+  const endArrival = ids.length === 0 ? null : now + travelMinutes(here, end);
+  if (endArrival !== null && violation === null) {
     const late = endArrival - toMinutes(v.shift[1]);
     if (late > 0)
       violation = `처리시설에 ${late}분 늦습니다. 도착 ${hhmm(endArrival)}, 차량 근무 종료 ${v.shift[1]}.`;
   }
-  return { stops, violation };
+  return { stops, endArrival, violation };
 }
 
 function toDispatch(d: StoredDispatch, ms: Map<number, MockStoredManifest>): Dispatch {
@@ -304,6 +305,7 @@ function toDispatch(d: StoredDispatch, ms: Map<number, MockStoredManifest>): Dis
     totalMeters: stops.length === 0 ? 0 : Math.round(routeMeters(v.depot, stops, end)),
     stops,
     processor: { ...mockManifestStore.companyIdName(d.processorId), ...end },
+    processorArrival: schedule.endArrival === null ? null : at(schedule.endArrival),
   };
 }
 
@@ -539,6 +541,8 @@ export const dispatchMock = {
           vehicleCountWithoutTw: withoutTw.routes.length,
           totalMetersWithoutTw: Math.round(withoutTw.total),
           waitMinutes: dispatches.flatMap((d) => d.stops).reduce((sum, x) => sum + x.waitMinutes, 0),
+          unassignedCount: plan.left.length,
+          unassignedCountWithoutTw: withoutTw.left.length,
         },
       };
     });
@@ -588,6 +592,8 @@ export const dispatchMock = {
       if (!m) fail(400, 'INVALID_INPUT', `인계서 #${body.manifestId}가 없습니다.`);
       if (m.processorId !== d.processorId)
         fail(400, 'INVALID_INPUT', '이 배차의 처리 회사와 인계서의 처리 회사가 다릅니다.');
+      if (!matchesDate(m, d.date))
+        fail(400, 'INVALID_INPUT', `인계서 #${m.id}의 수거 희망일(${m.pickupDate})이 배차 날짜(${d.date})와 다릅니다.`); // §4f-7
       if (d.status !== 'PLANNED') fail(409, 'ILLEGAL_TRANSITION', `${d.status} 배차는 수정할 수 없습니다.`);
       if (m.status !== 'REQUESTED') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 인계서는 배차할 수 없습니다.`);
       if (dispatchedIds(db).has(m.id)) fail(409, 'ALREADY_DISPATCHED', `인계서 #${m.id}는 이미 다른 배차에 들어 있습니다.`);

@@ -58,6 +58,7 @@ export interface Dispatch {
   totalMeters: number;
   stops: RouteStop[]; // seq 순
   processor: DispatchProcessor; // 마지막 하차지
+  processorArrival: string | null; // §4f-4 처리시설 도착 시각(ISO). 정지점이 없는 배차는 null로 본다
 }
 
 // ───────────── 자동 배차 (§4 POST /api/dispatches/plan) ─────────────
@@ -77,6 +78,9 @@ export interface PlanStats {
   vehicleCountWithoutTw: number;
   totalMetersWithoutTw: number;
   waitMinutes: number; // 총 대기 시간
+  // §4f-5: 싣지 못한 건수. 두 값이 다르면 실은 건수가 달라 거리 비교가 공정하지 않다
+  unassignedCount: number;
+  unassignedCountWithoutTw: number;
 }
 
 export interface PlanResponse {

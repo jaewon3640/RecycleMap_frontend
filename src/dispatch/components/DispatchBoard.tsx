@@ -568,6 +568,7 @@ function TimeWindowCost({ result }: { result: PlanResponse }) {
   const signed = (n: number, text: string) => (n === 0 ? '같음' : `${n > 0 ? '+' : '-'}${text}`);
   const cars = s.vehicleCount - s.vehicleCountWithoutTw;
   const meters = s.totalMeters - s.totalMetersWithoutTw;
+  const left = s.unassignedCount - s.unassignedCountWithoutTw; // §4f-5
   return (
     <div className="rounded-xl border border-gray-100 p-3 text-sm" aria-label="시간 제약의 비용">
       <h3 className="font-bold text-gray-900 mb-2">시간 제약의 비용</h3>
@@ -600,12 +601,19 @@ function TimeWindowCost({ result }: { result: PlanResponse }) {
               <td className="pr-4 text-gray-400">-</td>
               <td className="text-gray-400">-</td>
             </tr>
+            <tr>
+              <th className="font-normal text-gray-600 py-1 pr-4">못 실은 건수</th>
+              <td className="font-bold pr-4">{s.unassignedCount}건</td>
+              <td className="pr-4">{s.unassignedCountWithoutTw}건</td>
+              <td>{signed(left, `${Math.abs(left)}건`)}</td>
+            </tr>
           </tbody>
         </table>
       </div>
-      {result.unassigned.length > 0 && (
-        <p className="mt-2 text-xs text-gray-500">
-          남은 {result.unassigned.length}건은 '시간창 적용' 값에 들어 있지 않습니다. 시간창 없이 돌린 쪽과 실은 건수가 다를 수 있습니다.
+      {left !== 0 && (
+        <p className="mt-2 text-xs font-semibold text-amber-700">
+          실은 건수가 달라 차량 수와 총거리를 그대로 비교하면 공정하지 않습니다. 시간창을 적용한 쪽이 {Math.abs(left)}건{' '}
+          {left > 0 ? '덜' : '더'} 실었습니다.
         </p>
       )}
     </div>
