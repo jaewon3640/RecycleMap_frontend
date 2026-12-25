@@ -123,7 +123,7 @@ interface MockDb {
   manifests: StoredManifest[];
 }
 
-const STORAGE_KEY = 'mockManifestDb.v3'; // v3: 수거 희망일·시간창(W4 §4e) 추가
+const STORAGE_KEY = 'mockManifestDb.v4'; // v4: 정산(W5) 확인용 지난달 처리 완료 건 추가
 const LATENCY_MS = 250;
 
 function actorOf(userId: number): IdName {
@@ -265,7 +265,76 @@ function seed(): MockDb {
   make(19, 31, 3, 900, P.slice(0, 1));
   make(27, 31, 5, 1400, P.slice(0, 1));
 
-  return { seq: id, manifests };
+  return { seq: id, manifests: [...seedProcessed(), ...manifests] };
+}
+
+// W5 정산 확인용: 지난 4개월과 이번 달에 처리 완료된 인계서(#41~). 원장·월별 추이를 만들 재료다.
+// 값은 순번으로만 정해서 다시 시드해도 같다. 이번 달 건은 1일과 지금 사이에 고르게 둔다.
+function seedProcessed(): StoredManifest[] {
+  const EMITTERS = [10, 11, 10, 12, 14, 10, 17, 23];
+  const KG = [1200, 2400, 900, 1800, 3100, 1500, 2700];
+  const KST = 9 * 3_600_000;
+  const now = Date.now();
+  const kstNow = new Date(now + KST);
+  const monthStart = (back: number) => Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth() - back, 1) - KST;
+  const rows: StoredManifest[] = [];
+  let n = 0;
+  for (let back = 4; back >= 0; back--) {
+    const from = monthStart(back);
+    const until = back === 0 ? now : monthStart(back - 1);
+    const count = back === 0 ? 7 : 10 + ((back * 2) % 3);
+    for (let i = 0; i < count; i++, n++) {
+      const emitterId = EMITTERS[n % EMITTERS.length];
+      const transporterId = n % 3 === 2 ? 21 : 20;
+      const processorId = n % 4 === 3 ? 31 : 30;
+      const declaredKg = KG[n % KG.length];
+      const netKg = round1(declaredKg * (0.93 + (n % 5) * 0.03) + (n % 7) * 0.3);
+      const processedAt = from + ((until - from) * (i + 1)) / (count + 1);
+      const path: ManifestStatus[] = ['REQUESTED', 'ASSIGNED', 'IN_TRANSIT', 'RECEIVED', 'PROCESSED'];
+      const actors = [
+        emitterId === 10 ? 1 : 99,
+        4,
+        transporterId === 20 ? 2 : 98,
+        processorId === 30 ? 3 : 97,
+        processorId === 30 ? 3 : 97,
+      ];
+      const history: HistoryEntry[] = path.map((to, k) => ({
+        from: k === 0 ? null : path[k - 1],
+        to,
+        actor: actorOf(actors[k]),
+        at: toOffsetIso(new Date(processedAt - (path.length - 1 - k) * 3 * 3_600_000)),
+        memo: null,
+      }));
+      rows.push({
+        id: 41 + n,
+        status: 'PROCESSED',
+        // 폐지(5)는 이번 달에만 넣는다 → 정산 목에서 처리 단가가 없어 skipped로 나온다
+        wasteTypeId: back === 0 && i === 3 ? 5 : (n % 4) + 1,
+        emitterId,
+        transporterId,
+        processorId,
+        declaredKg,
+        memo: null,
+        pickupDate: null,
+        windowOpen: null,
+        windowClose: null,
+        serviceMinutes: null,
+        version: 4,
+        createdAt: history[0].at,
+        updatedAt: history[4].at,
+        weighing: {
+          grossKg: round1(14000 + netKg),
+          tareKg: 14000,
+          netKg,
+          weighedAt: history[3].at,
+          source: 'MANUAL',
+          scaleId: null,
+        },
+        history,
+      });
+    }
+  }
+  return rows;
 }
 
 function loadDb(): MockDb {
@@ -288,6 +357,8 @@ function saveDb(db: MockDb): void {
 
 // 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
 export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v2';
+// 정산 목(src/settlement/mock)의 저장소. 원장이 인계서에서 나오므로 함께 지운다.
+export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v1';
 
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
@@ -306,6 +377,7 @@ function findPlanned(manifestId: number) {
 export function resetMockDb(): void {
   sessionStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(MOCK_DISPATCH_STORAGE_KEY);
+  sessionStorage.removeItem(MOCK_SETTLEMENT_STORAGE_KEY);
 }
 
 // ───────────── 오류 흉내 (axios 오류 형태로 던져 화면의 오류 처리 경로를 그대로 탄다) ─────────────
@@ -648,6 +720,7 @@ export const mockManifestStore = {
   load: loadDb,
   save: saveDb,
   companies: COMPANIES,
+  wasteTypes: WASTE_TYPES,
   companyIdName,
   toSummary,
   pickupOf: (m: StoredManifest) => effectivePickup(m.emitterId, m),
