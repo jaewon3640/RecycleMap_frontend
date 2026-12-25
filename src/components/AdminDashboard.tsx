@@ -41,8 +41,10 @@ interface FeedbackReplyResponse {
   createdAt: string;
 }
 
-export function AdminDashboard({ onBack }: { onBack: () => void }) {
-  const [activeTab, setActiveTab] = useState<'boards' | 'feedbacks'>('boards');
+type AdminTab = 'boards' | 'feedbacks';
+
+export function AdminDashboard({ onBack, initialTab = 'boards' }: { onBack: () => void; initialTab?: AdminTab }) {
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [boards, setBoards] = useState<BoardResponse[]>([]);
   const [feedbacks, setFeedbacks] = useState<FeedbackResponse[]>([]);
   const [loading, setLoading] = useState(false);

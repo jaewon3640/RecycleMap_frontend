@@ -196,7 +196,10 @@ function App() {
 
       {/* 관리자 피드백 목록 */}
       {currentView === "admin-dashboard" && (
-        <AdminDashboard onBack={() => setCurrentView(manifestUser ? "manifest-list" : "login")} />
+        <AdminDashboard
+          initialTab="feedbacks"
+          onBack={() => setCurrentView(manifestUser ? "manifest-list" : "login")}
+        />
       )}
     </div>
   );
