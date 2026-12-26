@@ -24,7 +24,7 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
   // 값 오류면 받은 무게를 믿을 수 없으므로 비워 두고 직접 입력하게 한다
   const [gross, setGross] = useState(invalid ? '' : String(pending.grossKg ?? ''));
   const [tare, setTare] = useState(invalid ? '' : String(pending.tareKg ?? ''));
-  const [manifestId, setManifestId] = useState<number | null>(null);
+  const [checkedIds, setCheckedIds] = useState<number[]>([]);
   const [memo, setMemo] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -44,22 +44,26 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
   const weight = (input: string, original: number | null) =>
     input === '' || (!invalid && Number(input) === original) ? null : Number(input);
 
-  const match = (target: number) =>
+  const match = (manifestIds: number[]) =>
     run(async () => {
-      const detail = await resolvePending(pending.id, {
-        manifestId: target,
+      const details = await resolvePending(pending.id, {
+        manifestIds,
         grossKg: weight(gross, pending.grossKg),
         tareKg: weight(tare, pending.tareKg),
       });
+      const shares = details.map((d) => `#${d.id} ${formatKg(d.netKg)}`).join(', ');
       return {
-        text: `보류 #${pending.id} 건을 인계서 #${detail.id}에 매칭했습니다. 순중량 ${formatKg(detail.netKg)}`,
-        manifestId: detail.id,
+        text:
+          details.length > 1
+            ? `보류 #${pending.id} 건을 인계서 ${details.length}건에 나눠 매칭했습니다. 순중량 ${shares}`
+            : `보류 #${pending.id} 건을 인계서에 매칭했습니다. 순중량 ${shares}`,
+        manifestIds: details.map((d) => d.id),
       };
     });
 
   const submitMatch = (e: FormEvent) => {
     e.preventDefault();
-    if (selected !== undefined) match(selected.id);
+    if (selected.length > 0) match(selected.map((m) => m.id));
   };
 
   const submitDiscard = (e: FormEvent) => {
@@ -76,7 +80,9 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
   };
 
   // 다시 불러온 뒤 후보에서 사라진 인계서는 고른 것으로 치지 않는다
-  const selected = pending.candidates.find((m) => m.id === manifestId);
+  const selected = pending.candidates.filter((m) => checkedIds.includes(m.id));
+  const toggle = (id: number) =>
+    setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   return (
     <div className="bg-gray-50 rounded-2xl p-4 mb-3 space-y-4">
@@ -85,7 +91,7 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
 
       <form onSubmit={submitMatch} aria-label="매칭" className="space-y-3">
         <fieldset>
-          <legend className="text-sm font-medium text-gray-700 mb-1">후보 인계서 (이 처리 회사로 운반 중)</legend>
+          <legend className="text-sm font-medium text-gray-700 mb-1">후보 인계서 (이 처리 회사로 운반 중, 여러 건 선택 가능)</legend>
           {pending.candidates.length === 0 ? (
             <p className="text-sm text-gray-500">운반 중인 인계서가 없습니다.</p>
           ) : (
@@ -94,15 +100,13 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
                 <label
                   key={m.id}
                   className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border-2 bg-white px-3 py-2 text-sm cursor-pointer ${
-                    selected?.id === m.id ? 'border-green-500' : 'border-gray-200 hover:border-gray-400'
+                    selected.includes(m) ? 'border-green-500' : 'border-gray-200 hover:border-gray-400'
                   }`}
                 >
                   <input
-                    type="radio"
-                    name={`candidate-${pending.id}`}
-                    required
-                    checked={selected?.id === m.id}
-                    onChange={() => setManifestId(m.id)}
+                    type="checkbox"
+                    checked={selected.includes(m)}
+                    onChange={() => toggle(m.id)}
                   />
                   <span className="font-mono text-xs text-gray-500">#{m.id}</span>
                   <span className="font-semibold">{m.wasteType.name}</span>
@@ -115,6 +119,12 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
             </div>
           )}
         </fieldset>
+        {selected.length > 1 && (
+          <p className="text-sm text-indigo-700" data-testid="split-hint">
+            고른 {selected.length}건(신고 합계 {formatKg(selected.reduce((sum, m) => sum + m.declaredKg, 0))})에 트럭 순중량을
+            신고량 비율로 나눠 기록합니다. 아래 무게는 트럭 전체 값입니다.
+          </p>
+        )}
         <div className="flex flex-wrap items-end gap-3">
           <Field label={`총중량 (kg)${invalid ? ' 필수' : ''}`}>
             <input
@@ -138,8 +148,8 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
               className={`${FIELD} w-36 text-right tabular-nums`}
             />
           </Field>
-          <button type="submit" disabled={submitting || pending.candidates.length === 0} className={PRIMARY}>
-            이 인계서로 매칭
+          <button type="submit" disabled={submitting || selected.length === 0} className={PRIMARY}>
+            {selected.length > 1 ? `${selected.length}건에 나눠 매칭` : '이 인계서로 매칭'}
           </button>
         </div>
         <p className="text-xs text-gray-500">매칭하면 인계서가 바로 입고 상태로 바뀌며 되돌릴 수 없습니다.</p>
@@ -177,18 +187,18 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
           <button
             type="button"
             className={MOCK_TOOL}
-            disabled={!selected}
-            onClick={() => selected && mockServer.simulateWeighedElsewhere(selected.id)}
+            disabled={selected.length === 0}
+            onClick={() => mockServer.simulateWeighedElsewhere(selected[0].id)}
           >
-            고른 인계서를 먼저 계근 (→ ALREADY_WEIGHED)
+            고른 첫 인계서를 먼저 계근 (→ ALREADY_WEIGHED)
           </button>
           <button
             type="button"
             className={MOCK_TOOL}
             disabled={submitting}
-            onClick={() => match(weighingMock.foreignManifestId(pending.processorId))}
+            onClick={() => match([...selected.map((m) => m.id), weighingMock.foreignManifestId(pending.processorId)])}
           >
-            다른 회사 인계서로 매칭 (→ ILLEGAL_TRANSITION)
+            다른 회사 인계서를 넣어 매칭 (→ ILLEGAL_TRANSITION)
           </button>
         </div>
       )}

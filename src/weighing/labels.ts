@@ -31,7 +31,7 @@ export const REASON_LABEL: Record<PendingReason, string> = {
 
 export const REASON_HINT: Record<PendingReason, string> = {
   UNKNOWN_SCALE: '이 처리 회사에 등록되지 않은 계근기 번호입니다.',
-  NO_CANDIDATE: '이 차량의 확정 배차에서 운반 중인 인계서를 찾지 못했습니다.',
+  NO_CANDIDATE: '계근한 날 이 차량의 확정 배차에서 운반 중인 인계서를 찾지 못했습니다.',
   MULTIPLE_CANDIDATES: '배차 없이 이 차량과 엮인 운반 중 인계서가 여러 건이라 하나를 정하지 못했습니다.',
   INVALID_PAYLOAD: '무게나 필수값이 잘못되었습니다. 원문을 보고 무게를 직접 입력하세요.',
 };
@@ -58,7 +58,7 @@ export function describeWeighingError(err: unknown): ErrorView {
       return {
         tone: 'warn',
         title: '이 인계서에는 매칭할 수 없습니다',
-        message: '운반 중이 아니거나 처리 회사가 다른 인계서입니다. 다시 불러온 뒤 후보에서 고르세요.',
+        message: '운반 중이 아니거나 처리 회사가 다른 인계서가 있습니다. 다시 불러온 뒤 후보에서 고르세요.',
         needsReload: true,
       };
   }

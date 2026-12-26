@@ -32,7 +32,9 @@ export async function listFeed(params: ListFeedParams): Promise<FeedPage> {
       size: params.size,
     },
   });
-  return { items: data.items ?? [], nextCursor: data.nextCursor ?? null };
+  // 매칭되지 않은 행의 allocations가 []인지 null인지는 계약에 없어서 []로 맞춘다
+  const items = (data.items ?? []).map((f) => ({ ...f, allocations: f.allocations ?? [] }));
+  return { items, nextCursor: data.nextCursor ?? null };
 }
 
 export async function listPendingReadings(params: ListPendingParams): Promise<PendingPage> {
@@ -49,9 +51,9 @@ export async function listPendingReadings(params: ListPendingParams): Promise<Pe
   return { items: data.items ?? [], nextCursor: data.nextCursor ?? null };
 }
 
-export async function resolvePending(id: number, body: ResolveRequest): Promise<ManifestDetail> {
+export async function resolvePending(id: number, body: ResolveRequest): Promise<ManifestDetail[]> {
   if (USE_MOCK) return weighingMock.resolve(id, body);
-  const { data } = await api.post<ManifestDetail>(`/api/pending-readings/${id}/resolve`, body);
+  const { data } = await api.post<ManifestDetail[]>(`/api/pending-readings/${id}/resolve`, body);
   return data;
 }
 

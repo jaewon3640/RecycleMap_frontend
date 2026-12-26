@@ -173,12 +173,13 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                   </thead>
                   <tbody>
                     {items.map((f, i) => {
-                      // 여러 건에 매칭 = 비례 배분 (§5b-2). 순중량은 나누기 전 트럭 전체 값이다
-                      const proportional = f.result === 'MATCHED' && f.manifestIds.length > 1;
+                      // 몫이 여러 개 = 비례 배분 (§5b-2, 수동 매칭은 §5c-7). 순중량은 나누기 전 트럭 전체 값이다
+                      const first = f.result === 'MATCHED' || f.result === 'PENDING'; // 처음 받은 행
+                      const proportional = first && f.allocations.length > 1;
                       const open = proportional && openMessageId === f.messageId;
                       return (
-                        // 중복·늦은 수신은 messageId가 겹칠 수 있다. 매칭 행은 유일하므로 새로 고쳐도 펼친 내역이 유지된다
-                        <Fragment key={f.result === 'MATCHED' ? f.messageId : `${f.messageId}-${f.receivedAt}-${i}`}>
+                        // 중복 행은 messageId가 겹친다. 매칭·보류 행은 유일하므로 새로 고쳐도 펼친 내역이 유지된다
+                        <Fragment key={first ? f.messageId : `${f.messageId}-${f.receivedAt}-${i}`}>
                           <tr className="border-b border-gray-50 whitespace-nowrap">
                             <td className="py-2 pr-3 tabular-nums">{formatDateTime(f.receivedAt)}</td>
                             <td className="py-2 pr-3">
@@ -191,7 +192,7 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                                   onClick={() => setOpenMessageId(open ? null : f.messageId)}
                                   className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-bold bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
                                 >
-                                  비례 배분 {f.manifestIds.length}건
+                                  비례 배분 {f.allocations.length}건
                                   <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
                                 </button>
                               )}
@@ -203,7 +204,7 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                             <td className="py-2 pr-3">{scaleName(f.scaleId)}</td>
                             <td className="py-2 pr-3 text-right tabular-nums">
                               {formatKg(f.netKg)}
-                              {proportional && <span className="block text-xs text-gray-500">트럭 전체</span>}
+                              {proportional && f.netKg !== null && <span className="block text-xs text-gray-500">트럭 전체</span>}
                             </td>
                             <td className="py-2 pr-3 text-gray-600 tabular-nums">{formatDateTime(f.measuredAt)}</td>
                             <td className="py-2">
@@ -230,7 +231,7 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                           {open && (
                             <tr>
                               <td colSpan={7} className="pb-3">
-                                <AllocationDetail manifestIds={f.manifestIds} truckNetKg={f.netKg} />
+                                <AllocationDetail allocations={f.allocations} />
                               </td>
                             </tr>
                           )}

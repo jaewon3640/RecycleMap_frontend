@@ -34,8 +34,14 @@ export interface FeedItem {
   receivedAt: string;
   result: FeedResult;
   manifestIds: number[]; // §5b-1. MATCHED인데 2건 이상이면 비례 배분된 것(§5b-2)
+  allocations: FeedAllocation[]; // §5c-9. 계근이 기록된 인계서와 그 몫. SINGLE이면 1개
   pendingId: number | null;
   reason: PendingReason | null;
+}
+
+export interface FeedAllocation {
+  manifestId: number;
+  netKg: number;
 }
 
 export interface FeedPage {
@@ -66,7 +72,7 @@ export interface PendingReading {
   reason: PendingReason;
   rawPayload: string;
   status: PendingStatus;
-  resolvedManifestId: number | null;
+  resolvedManifestId: number | null; // 한 건만 담는다. 여러 건에 매칭했을 때의 값은 계약에 없다
   resolvedBy: number | null;
   resolvedAt: string | null;
   memo: string | null; // 폐기 사유 (§5b-4)
@@ -88,8 +94,8 @@ export interface ListPendingParams {
 }
 
 export interface ResolveRequest {
-  manifestId: number;
-  grossKg: number | null; // null이면 보류 행의 값. INVALID_PAYLOAD는 필수
+  manifestIds: number[]; // §5c-7. 2건 이상이면 신고량 비율로 나눈다
+  grossKg: number | null; // 트럭 값. null이면 보류 행의 값. INVALID_PAYLOAD는 필수
   tareKg: number | null;
 }
 

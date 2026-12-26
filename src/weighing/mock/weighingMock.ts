@@ -1,8 +1,8 @@
 // 계근 연동 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 weighingApi.ts가 쓴다.
-// 계약(mqtt-api-contract.md §1·§3·§4·§5b)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
+// 계약(mqtt-api-contract.md §1·§3·§4·§5b·§5c)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
 // 인계서는 W3 목, "차량이 실은 인계서"는 W4 목의 CONFIRMED 배차를 그대로 읽는다.
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
-import type { ManifestDetail, ManifestErrorCode, ManifestUser } from '../../manifest/types';
+import type { IdName, ManifestDetail, ManifestErrorCode, ManifestUser } from '../../manifest/types';
 import { loadManifestUser } from '../../manifest/session';
 import { isWarning, toOffsetIso } from '../../manifest/labels';
 import {
@@ -17,6 +17,7 @@ import { mockDispatchStore } from '../../dispatch/mock/dispatchMock';
 import { sha256Hex } from './sha256';
 import type {
   DiscardRequest,
+  FeedAllocation,
   FeedItem,
   FeedPage,
   ListFeedParams,
@@ -89,10 +90,11 @@ function seed(): WeighingDb {
         netKg: w.truckNetKg,
         measuredAt: w.weighedAt,
         manifestIds: rows.map((x) => x.id),
+        allocations: [],
         pendingId: null,
         reason: null,
       };
-      push(m.processorId, { ...base, receivedAt, result: 'MATCHED' });
+      push(m.processorId, { ...base, receivedAt, result: 'MATCHED', allocations: allocationsOf(rows) });
       const late = m.history.find(isWarning);
       if (late) {
         const netKg = w.truckNetKg! - 30;
@@ -177,6 +179,7 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
     receivedAt,
     result: 'PENDING',
     manifestIds: [],
+    allocations: [],
     pendingId: null,
     reason: null,
   };
@@ -234,26 +237,37 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
   if (outcome === 'LATE_IGNORED') {
     targets.forEach((m) => mockManifestStore.addLateWarning(m, item.messageId));
   } else {
-    const weighing = { grossKg: grossKg!, tareKg: tareKg!, weighedAt: measuredAt!, scaleId: item.scaleId };
-    const shares = allocateNet(item.netKg!, targets.map((m) => m.declaredKg));
-    targets.forEach((m, i) =>
-      mockManifestStore.receiveByScale(
-        m,
-        outcome === 'PROPORTIONAL' ? { ...weighing, shareKg: shares[i] } : weighing,
-        MOCK_SCALE_USER,
-      ),
-    );
+    receiveAll(targets, { grossKg: grossKg!, tareKg: tareKg!, weighedAt: measuredAt!, scaleId: item.scaleId }, MOCK_SCALE_USER);
   }
   mockManifestStore.save(mdb);
   return done({
     result: outcome === 'LATE_IGNORED' ? 'LATE_IGNORED' : 'MATCHED',
     manifestIds: targets.map((m) => m.id),
+    allocations: outcome === 'LATE_IGNORED' ? [] : allocationsOf(targets),
   });
+}
+
+// 트럭 한 번의 계근을 인계서들에 기록한다. 2건 이상이면 신고량 비율로 나눈다 (§5b-2, §5c-7).
+function receiveAll(
+  targets: MockStoredManifest[],
+  truck: { grossKg: number; tareKg: number; weighedAt: string; scaleId: number | null },
+  actor: IdName,
+  memo?: string,
+): void {
+  const shares = allocateNet(truck.grossKg - truck.tareKg, targets.map((m) => m.declaredKg));
+  targets.forEach((m, i) =>
+    mockManifestStore.receiveByScale(m, targets.length > 1 ? { ...truck, shareKg: shares[i] } : truck, actor, memo),
+  );
+}
+
+function allocationsOf(rows: MockStoredManifest[]): FeedAllocation[] {
+  return rows.map((m) => ({ manifestId: m.id, netKg: m.weighing!.netKg }));
 }
 
 type Outcome = 'SINGLE' | 'PROPORTIONAL' | 'LATE_IGNORED' | 'NO_CANDIDATE' | 'MULTIPLE_CANDIDATES';
 
-// 차량이 실은 인계서로 결과를 정한다 (§5b-2·3). targets는 정지점 순서다.
+// 차량이 실은 인계서로 결과를 정한다 (§5b-2·3, §5c-4~6·8). targets는 정지점 순서다.
+// 계근한 날(KST)의 배차만 본다. 다른 날 배차까지 보면 지난 배차의 늦은 계근이 엉뚱한 인계서에 붙는다.
 function classify(
   manifests: MockStoredManifest[],
   plate: string,
@@ -261,21 +275,13 @@ function classify(
   measuredAt: string,
 ): { outcome: Outcome; targets: MockStoredManifest[] } {
   const day = kstDate(measuredAt);
-  const loads = mockDispatchStore.confirmedOf(plate).map(({ date, stopIds }) => ({
-    date,
-    rows: rowsOf(manifests, stopIds).filter((m) => m.processorId === processorId && m.status !== 'CANCELLED'),
-  }));
-  const sameDay = loads.filter((l) => l.date === day);
+  const stopIds = mockDispatchStore.confirmedOf(plate).find((d) => d.date === day)?.stopIds ?? []; // 차량은 하루에 배차 하나
+  const loaded = rowsOf(manifests, stopIds).filter((m) => m.processorId === processorId && m.status !== 'CANCELLED');
 
-  // 한 번 단 무게는 한 배차의 것이다. 계근한 날의 배차를 먼저 보고, 없으면 최근 배차부터 본다.
-  for (const { rows } of [...sameDay, ...loads]) {
-    const targets = rows.filter((m) => m.status === 'IN_TRANSIT');
-    if (targets.length > 0) return { outcome: targets.length === 1 ? 'SINGLE' : 'PROPORTIONAL', targets };
-  }
-
-  const received = sameDay.flatMap((l) => l.rows);
-  if (received.length > 0 && received.every((m) => ['RECEIVED', 'PROCESSED', 'REJECTED'].includes(m.status)))
-    return { outcome: 'LATE_IGNORED', targets: received };
+  const targets = loaded.filter((m) => m.status === 'IN_TRANSIT');
+  if (targets.length > 0) return { outcome: targets.length === 1 ? 'SINGLE' : 'PROPORTIONAL', targets };
+  if (loaded.length > 0 && loaded.every((m) => ['RECEIVED', 'PROCESSED', 'REJECTED'].includes(m.status)))
+    return { outcome: 'LATE_IGNORED', targets: loaded };
 
   // 배차 없이 직접 배정된 인계서는 운반 회사까지만 안다. 여러 건이면 사람이 고른다.
   const transporterId = mockDispatchStore.transporterIdOf(plate);
@@ -410,13 +416,17 @@ export const weighingMock = {
     });
   },
 
-  resolve(id: number, body: ResolveRequest): Promise<ManifestDetail> {
+  resolve(id: number, body: ResolveRequest): Promise<ManifestDetail[]> {
     return delay(() => {
       const db = loadDb();
       const { row, user } = pendingFor(db, id);
       const mdb = mockManifestStore.load();
-      const m = mdb.manifests.find((x) => x.id === body.manifestId);
-      if (!m) fail(400, 'INVALID_INPUT', `인계서 #${body.manifestId}가 없습니다.`);
+      const ids = body.manifestIds;
+      if (!Array.isArray(ids) || ids.length === 0) fail(400, 'INVALID_INPUT', '매칭할 인계서(manifestIds)를 고르세요.');
+      if (new Set(ids).size !== ids.length) fail(400, 'INVALID_INPUT', 'manifestIds에 같은 인계서가 두 번 있습니다.');
+      const targets = rowsOf(mdb.manifests, ids); // 요청 순서. 나누고 남은 양은 마지막 건에 더한다
+      const missing = ids.find((x) => !targets.some((m) => m.id === x));
+      if (missing !== undefined) fail(400, 'INVALID_INPUT', `인계서 #${missing}가 없습니다.`);
       if (row.reason === 'INVALID_PAYLOAD' && (body.grossKg === null || body.tareKg === null))
         fail(400, 'INVALID_INPUT', '값 오류로 보류된 건은 총중량과 공차중량을 모두 입력해야 합니다.');
       const grossKg = body.grossKg ?? row.grossKg;
@@ -425,15 +435,19 @@ export const weighingMock = {
       if (grossKg < 0 || tareKg < 0) fail(400, 'INVALID_INPUT', '무게는 음수일 수 없습니다.');
       if (tareKg > grossKg) fail(400, 'INVALID_INPUT', '공차중량(tare)이 총중량(gross)보다 클 수 없습니다.');
       requirePending(row);
-      if (m.processorId !== row.processorId)
-        fail(409, 'ILLEGAL_TRANSITION', `인계서 #${m.id}의 처리 회사가 이 보류 건과 다릅니다.`);
-      if (m.weighing) fail(409, 'ALREADY_WEIGHED', '이미 계근된 인계서입니다.');
-      if (m.status !== 'IN_TRANSIT') fail(409, 'ILLEGAL_TRANSITION', `${m.status} 상태에서는 계근할 수 없습니다.`);
+      // 모두 검사한 뒤에 기록한다. 한 건이라도 안 되면 아무것도 바꾸지 않는다
+      for (const m of targets) {
+        if (m.processorId !== row.processorId)
+          fail(409, 'ILLEGAL_TRANSITION', `인계서 #${m.id}의 처리 회사가 이 보류 건과 다릅니다.`);
+        if (m.weighing) fail(409, 'ALREADY_WEIGHED', `인계서 #${m.id}는 이미 계근되었습니다.`);
+        if (m.status !== 'IN_TRANSIT')
+          fail(409, 'ILLEGAL_TRANSITION', `인계서 #${m.id}는 ${m.status} 상태라 계근할 수 없습니다.`);
+      }
 
       const ownScale = SCALES.some((s) => s.id === row.scaleId && s.processorId === row.processorId);
       const measured = row.measuredAt !== null && !Number.isNaN(new Date(row.measuredAt).getTime());
-      mockManifestStore.receiveByScale(
-        m,
+      receiveAll(
+        targets,
         {
           grossKg,
           tareKg,
@@ -445,11 +459,12 @@ export const weighingMock = {
       );
       mockManifestStore.save(mdb);
       close(row, 'RESOLVED', user.id);
-      row.resolvedManifestId = m.id;
+      row.resolvedManifestId = ids[0]; // 열이 하나뿐이라 여러 건이면 첫 건만 남긴다 (계약에 없음)
       // 피드의 결과는 받을 때 값(PENDING)을 그대로 두고, 이어진 인계서만 채운다
-      db.readingLog.filter((f) => f.pendingId === row.id).forEach((f) => (f.manifestIds = [m.id]));
+      const log = db.readingLog.find((f) => f.pendingId === row.id && f.result === 'PENDING');
+      if (log) Object.assign(log, { manifestIds: ids, allocations: allocationsOf(targets) });
       saveDb(db);
-      return mockManifestStore.toDetail(m, user);
+      return targets.map((m) => mockManifestStore.toDetail(m, user));
     });
   },
 

@@ -13,7 +13,7 @@ const PAGE_SIZE = 20;
 
 export interface PendingDone {
   text: string;
-  manifestId?: number;
+  manifestIds?: number[];
 }
 
 interface PendingScreenProps {
@@ -125,10 +125,14 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
         <div role="status" className="rounded-xl bg-green-50 border-2 border-green-200 p-4 text-sm text-green-900 flex items-center gap-3">
           <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
           <p className="font-bold">{done.text}</p>
-          {done.manifestId !== undefined && (
-            <button onClick={() => onOpenManifest(done.manifestId!)} className="ml-auto underline whitespace-nowrap">
-              인계서 #{done.manifestId} 보기
-            </button>
+          {done.manifestIds && (
+            <span className="ml-auto flex flex-wrap justify-end gap-x-3">
+              {done.manifestIds.map((id) => (
+                <button key={id} onClick={() => onOpenManifest(id)} className="underline whitespace-nowrap">
+                  인계서 #{id} 보기
+                </button>
+              ))}
+            </span>
           )}
         </div>
       )}

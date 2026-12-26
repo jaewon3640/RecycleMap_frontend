@@ -419,7 +419,7 @@ export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v4';
 // 정산 목(src/settlement/mock)의 저장소. 원장이 인계서에서 나오므로 함께 지운다.
 export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v1';
 // 계근 수신 목(src/weighing/mock)의 저장소. 수신 피드가 인계서의 계근을 가리키므로 함께 지운다.
-export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v2';
+export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v3';
 
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {

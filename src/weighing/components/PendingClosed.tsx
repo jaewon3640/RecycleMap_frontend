@@ -32,9 +32,13 @@ export function PendingClosed({ pending, onOpenManifest }: PendingClosedProps) {
       </p>
       {pending.status === 'DISCARDED' && <p>폐기 사유: {pending.memo ?? '기록 없음'}</p>}
       {resolvedManifestId !== null && (
-        <button onClick={() => onOpenManifest(resolvedManifestId)} className="underline">
-          인계서 #{resolvedManifestId} 보기
-        </button>
+        <div>
+          <button onClick={() => onOpenManifest(resolvedManifestId)} className="underline">
+            인계서 #{resolvedManifestId} 보기
+          </button>
+          {/* 응답에는 인계서 번호가 하나뿐이라 여러 건이었는지 알 수 없다 */}
+          <p className="text-xs text-gray-500 mt-1">여러 건에 나눠 매칭했다면 전체 내역은 계근 수신 현황에서 볼 수 있습니다.</p>
+        </div>
       )}
       <RawMessage pending={pending} />
     </div>
