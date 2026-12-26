@@ -15,6 +15,8 @@ import { clearManifestUser, loadManifestUser } from "./manifest/session";
 import type { ManifestUser } from "./manifest/types";
 // 배차(W4) 화면
 import { DispatchBoard, type BoardSelection } from "./dispatch/components/DispatchBoard";
+// 계근 수신·보류 큐(MQTT) 화면
+import { WeighingHome, type WeighingSelection } from "./weighing/components/WeighingHome";
 // 정산(W5) 화면. recharts가 커서 정산을 열 때만 내려받는다.
 import type { SettlementSelection } from "./settlement/components/SettlementHome";
 const SettlementHome = lazy(() => import("./settlement/components/SettlementHome"));
@@ -28,9 +30,10 @@ export type ViewType =
   | "manifest-request" // 배출자 수거 요청
   | "manifest-detail" // 인계서 상세
   | "dispatch-board" // 배차 보드 (관리자·운반자)
+  | "weighing" // 계근 수신 현황·보류 큐 (처리자·관리자)
   | "settlement"; // 정산 (관리자: 전체 메뉴, 다른 역할: 원장·잔액)
 
-type DetailBack = "manifest-list" | "dispatch-board" | "settlement";
+type DetailBack = "manifest-list" | "dispatch-board" | "settlement" | "weighing";
 
 function getInitialView(): ViewType {
   if (!localStorage.getItem('accessToken')) return 'login';
@@ -48,12 +51,14 @@ function App() {
   );
   const [selectedManifestId, setSelectedManifestId] = useState<number | null>(null);
   const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
-  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산)
+  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산, 계근 수신)
   const [detailBack, setDetailBack] = useState<DetailBack>("manifest-list");
   // 배차 보드에서 고른 날짜·처리 회사(다른 화면에 갔다 와도 유지, 계정이 바뀌면 초기화)
   const [boardSelection, setBoardSelection] = useState<BoardSelection>({});
   // 정산에서 고른 메뉴·필터(위와 같은 규칙)
   const [settlementSelection, setSettlementSelection] = useState<SettlementSelection>({});
+  // 계근 수신에서 고른 메뉴·처리 회사(위와 같은 규칙)
+  const [weighingSelection, setWeighingSelection] = useState<WeighingSelection>({});
   const openManifest = (id: number, from: DetailBack) => {
     setSelectedManifestId(id);
     setDetailBack(from);
@@ -66,6 +71,7 @@ function App() {
     setSelectedManifestId(null);
     setBoardSelection({});
     setSettlementSelection({});
+    setWeighingSelection({});
     setManifestEpoch((n) => n + 1);
     setCurrentView("manifest-list");
   };
@@ -126,6 +132,7 @@ function App() {
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
           onOpenSettlement={() => setCurrentView("settlement")}
+          onOpenWeighing={() => setCurrentView("weighing")}
           onOpenFeedbacks={() => setCurrentView("admin-dashboard")}
         >
           <ManifestList
@@ -147,6 +154,7 @@ function App() {
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
           onOpenSettlement={() => setCurrentView("settlement")}
+          onOpenWeighing={() => setCurrentView("weighing")}
         >
           <ManifestRequestForm
             onCreated={(id) => openManifest(id, "manifest-list")}
@@ -164,6 +172,7 @@ function App() {
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
           onOpenSettlement={() => setCurrentView("settlement")}
+          onOpenWeighing={() => setCurrentView("weighing")}
         >
           <ManifestDetailView id={selectedManifestId} user={manifestUser} />
         </ManifestLayout>
@@ -179,12 +188,33 @@ function App() {
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
           onOpenSettlement={() => setCurrentView("settlement")}
+          onOpenWeighing={() => setCurrentView("weighing")}
         >
           <DispatchBoard
             user={manifestUser}
             selection={boardSelection}
             onSelectionChange={setBoardSelection}
             onOpenManifest={(id) => openManifest(id, "dispatch-board")}
+          />
+        </ManifestLayout>
+      )}
+
+      {manifestUser && currentView === "weighing" && (
+        <ManifestLayout
+          key={`weighing-${manifestEpoch}`}
+          user={manifestUser}
+          title="계근 수신"
+          wide
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+          onOpenSettlement={() => setCurrentView("settlement")}
+        >
+          <WeighingHome
+            user={manifestUser}
+            selection={weighingSelection}
+            onSelectionChange={setWeighingSelection}
+            onOpenManifest={(id) => openManifest(id, "weighing")}
           />
         </ManifestLayout>
       )}
@@ -198,6 +228,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenWeighing={() => setCurrentView("weighing")}
         >
           <Suspense fallback={<p className="text-sm text-gray-500 text-center py-16">정산 화면을 불러오는 중...</p>}>
             <SettlementHome

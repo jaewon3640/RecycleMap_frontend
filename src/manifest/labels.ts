@@ -1,4 +1,4 @@
-import type { CompanyRole, ManifestStatus, TimeWindow, UserRole } from './types';
+import type { CompanyRole, HistoryEntry, ManifestStatus, TimeWindow, UserRole } from './types';
 
 export const STATUS_LABEL: Record<ManifestStatus, string> = {
   REQUESTED: '수거 요청',
@@ -41,6 +41,11 @@ export const COMPANY_ROLE_LABEL: Record<CompanyRole, string> = {
   TRANSPORTER: '운반',
   PROCESSOR: '처리',
 };
+
+// 늦게 온 계근 경고 행(mqtt-api-contract.md §1-4). 구분 필드가 따로 없어 계약에 적힌 memo 머리말로 알아본다.
+export function isLateWeighing(h: HistoryEntry): boolean {
+  return h.memo?.startsWith('늦게 온 계근 무시') ?? false;
+}
 
 export function formatKg(kg: number | null | undefined): string {
   if (kg === null || kg === undefined) return '-';

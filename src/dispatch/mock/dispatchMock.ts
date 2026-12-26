@@ -99,7 +99,30 @@ function loadDb(): DispatchDb {
       /* 손상되면 새로 */
     }
   }
-  return { seq: 900, dispatches: [] };
+  return { seq: 900, dispatches: seedConfirmed() };
+}
+
+// 계근 연동(MQTT) 확인용: 어제 확정된 배차. "차량이 실은 인계서"를 찾는 근거다(mqtt-api-contract.md §1-2).
+// 어제 날짜라 오늘 배차 보드와 자동 배차(같은 날 CONFIRMED 차량 제외)에는 영향이 없다.
+function seedConfirmed(): StoredDispatch[] {
+  const date = kstIso(Date.now() - 86_400_000).slice(0, 10);
+  const LOADS: Array<[number, number, number[]]> = [
+    // [차량, 처리 회사, 인계서] — 번호는 인계서 목(mockServer.ts)의 시드
+    [5, 30, [106]],
+    [6, 30, [107]],
+    [7, 30, [135, 136]],
+    [8, 31, [101]],
+    [9, 30, [137, 138]],
+  ];
+  return LOADS.map(([vehicleId, processorId, stopIds], i) => ({
+    id: 890 + i,
+    date,
+    status: 'CONFIRMED',
+    version: 1,
+    vehicleId,
+    processorId,
+    stopIds,
+  }));
 }
 
 function saveDb(db: DispatchDb): void {
@@ -673,5 +696,18 @@ export const dispatchMock = {
     if (!d) return;
     d.version += 1;
     saveDb(db);
+  },
+};
+
+// ───────────── 계근 수신 목(src/weighing/mock)이 쓰는 조회 ─────────────
+export const mockDispatchStore = {
+  plates: VEHICLES.map((v) => v.plate),
+  // 그 차량의 CONFIRMED 배차에 든 인계서 id. 등록되지 않은 번호판이면 빈 배열
+  loadedManifestIds(plate: string): number[] {
+    const v = VEHICLES.find((x) => x.plate === plate);
+    if (!v) return [];
+    return loadDb()
+      .dispatches.filter((d) => d.status === 'CONFIRMED' && d.vehicleId === v.id)
+      .flatMap((d) => d.stopIds);
   },
 };

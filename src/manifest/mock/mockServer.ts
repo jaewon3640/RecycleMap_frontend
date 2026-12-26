@@ -123,10 +123,14 @@ interface MockDb {
   manifests: StoredManifest[];
 }
 
-const STORAGE_KEY = 'mockManifestDb.v4'; // v4: 정산(W5) 확인용 지난달 처리 완료 건 추가
+const STORAGE_KEY = 'mockManifestDb.v5'; // v5: 계근 연동(MQTT) 확인용 운반 중·계근기 입고 건 추가
 const LATENCY_MS = 250;
 
+// 계근기 시스템 사용자 (mqtt-api-contract.md §1-2, 로그인 불가)
+export const MOCK_SCALE_USER: IdName = { id: 90, name: 'system-scale' };
+
 function actorOf(userId: number): IdName {
+  if (userId === MOCK_SCALE_USER.id) return MOCK_SCALE_USER;
   const acc = MOCK_ACCOUNTS.find((a) => a.user.id === userId);
   return acc ? { id: acc.user.id, name: acc.user.name } : { id: userId, name: `사용자${userId}` };
 }
@@ -163,9 +167,12 @@ function seed(): MockDb {
       gross?: number;
       tare?: number;
       pickup?: SeedPickup;
+      startMin?: number; // 몇 분 전에 요청됐나. 없으면 순번으로 정한다
+      scaleId?: number; // 있으면 계근기(MQTT)가 입고시킨 건
+      lateMessageId?: string; // 있으면 입고 뒤 늦게 온 계근 경고 행을 붙인다
     } = {},
   ) => {
-    const startMin = 60 * 24 * 3 - manifests.length * 120;
+    const startMin = opts.startMin ?? 60 * 24 * 3 - manifests.length * 120;
     const actorFor = (to: ManifestStatus): number => {
       switch (to) {
         case 'REQUESTED':
@@ -176,6 +183,9 @@ function seed(): MockDb {
           return opts.transporterId === 20 ? 2 : 98;
         case 'CANCELLED':
           return emitterId === 10 ? 1 : 4;
+        case 'RECEIVED':
+          if (opts.scaleId !== undefined) return MOCK_SCALE_USER.id;
+          return processorId === 30 ? 3 : 97;
         default:
           return processorId === 30 ? 3 : 97;
       }
@@ -185,13 +195,21 @@ function seed(): MockDb {
       to,
       actor: actorOf(actorFor(to)),
       at: minutesAgo(startMin - i * 30),
-      memo: to === 'REJECTED' ? opts.rejectMemo ?? '이물질 혼입' : null,
+      memo:
+        to === 'REJECTED'
+          ? opts.rejectMemo ?? '이물질 혼입'
+          : to === 'RECEIVED' && opts.scaleId !== undefined
+            ? mqttMemo(opts.scaleId)
+            : null,
     }));
     const status = path[path.length - 1];
     const weighed = path.includes('RECEIVED');
     const gross = opts.gross ?? 15200;
     const tare = opts.tare ?? 14000;
     const receivedAt = history.find((h) => h.to === 'RECEIVED')?.at;
+    const updatedAt = history[history.length - 1].at;
+    if (opts.lateMessageId)
+      history.push(lateEntry(status, opts.lateMessageId, minutesAgo(startMin - path.length * 30)));
     manifests.push({
       id: id++,
       status,
@@ -207,10 +225,17 @@ function seed(): MockDb {
       serviceMinutes: opts.pickup?.service ?? null,
       version: path.length - 1,
       createdAt: history[0].at,
-      updatedAt: history[history.length - 1].at,
+      updatedAt,
       weighing:
         weighed && receivedAt
-          ? { grossKg: gross, tareKg: tare, netKg: round1(gross - tare), weighedAt: receivedAt, source: 'MANUAL', scaleId: null }
+          ? {
+              grossKg: gross,
+              tareKg: tare,
+              netKg: round1(gross - tare),
+              weighedAt: receivedAt,
+              source: opts.scaleId === undefined ? 'MANUAL' : 'MQTT',
+              scaleId: opts.scaleId ?? null,
+            }
           : null,
       history,
     });
@@ -264,6 +289,19 @@ function seed(): MockDb {
   make(13, 31, 1, 1200, P.slice(0, 1));
   make(19, 31, 3, 900, P.slice(0, 1));
   make(27, 31, 5, 1400, P.slice(0, 1));
+  // 계근 연동(MQTT) 확인용 #135~#138. 차량에 실린 모습은 배차 목의 시드(CONFIRMED 배차)에 있다.
+  // 135·136: 같은 차량에 실린 운반 중 2건(→ MULTIPLE_CANDIDATES), 137·138: 계근기가 이미 입고시킨 건
+  make(12, 30, 1, 1400, P.slice(0, 3), { transporterId: 20, startMin: 300 });
+  make(14, 30, 4, 2200, P.slice(0, 3), { transporterId: 20, startMin: 280 });
+  make(17, 30, 2, 1800, P.slice(0, 4), {
+    transporterId: 21,
+    startMin: 260,
+    gross: 15790,
+    tare: 14000,
+    scaleId: 7,
+    lateMessageId: 'c1d5a0de-0000-4000-8000-000000000137',
+  });
+  make(23, 30, 1, 1000, P.slice(0, 4), { transporterId: 21, startMin: 200, gross: 15020, tare: 14000, scaleId: 8 });
 
   return { seq: id, manifests: [...seedProcessed(), ...manifests] };
 }
@@ -356,9 +394,11 @@ function saveDb(db: MockDb): void {
 }
 
 // 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
-export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v2';
+export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v3';
 // 정산 목(src/settlement/mock)의 저장소. 원장이 인계서에서 나오므로 함께 지운다.
 export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v1';
+// 계근 수신 목(src/weighing/mock)의 저장소. 수신 피드가 인계서의 계근을 가리키므로 함께 지운다.
+export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v1';
 
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
@@ -378,6 +418,7 @@ export function resetMockDb(): void {
   sessionStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(MOCK_DISPATCH_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_SETTLEMENT_STORAGE_KEY);
+  sessionStorage.removeItem(MOCK_WEIGHING_STORAGE_KEY);
 }
 
 // ───────────── 오류 흉내 (axios 오류 형태로 던져 화면의 오류 처리 경로를 그대로 탄다) ─────────────
@@ -402,6 +443,15 @@ function delay<T>(fn: () => T): Promise<T> {
       }
     }, LATENCY_MS);
   });
+}
+
+function mqttMemo(scaleId: number): string {
+  return `MQTT 계근 scale #${scaleId}`;
+}
+
+// 늦게 온 계근: 상태는 그대로 두고 경고 행만 남긴다 (mqtt-api-contract.md §1-4)
+function lateEntry(status: ManifestStatus, messageId: string, at: string): HistoryEntry {
+  return { from: status, to: status, actor: MOCK_SCALE_USER, at, memo: `늦게 온 계근 무시: messageId ${messageId}` };
 }
 
 function round1(n: number): number {
@@ -499,7 +549,7 @@ function toDetail(m: StoredManifest, u: ManifestUser): ManifestDetail {
   };
 }
 
-function applyTransition(m: StoredManifest, to: ManifestStatus, actor: ManifestUser, memo: string | null) {
+function applyTransition(m: StoredManifest, to: ManifestStatus, actor: IdName, memo: string | null) {
   const at = toOffsetIso(new Date());
   m.history.push({ from: m.status, to, actor: { id: actor.id, name: actor.name }, at, memo });
   m.status = to;
@@ -731,6 +781,27 @@ export const mockManifestStore = {
   assign(m: StoredManifest, transporterId: number, actor: ManifestUser, memo: string) {
     m.transporterId = transporterId;
     applyTransition(m, 'ASSIGNED', actor, memo);
+  },
+  toDetail,
+  // 계근기 계근 기록 + RECEIVED 전이. 자동 매칭과 보류 큐의 수동 매칭이 같이 쓴다. 상태 검사는 호출하는 쪽이 한다.
+  receiveByScale(
+    m: StoredManifest,
+    w: { grossKg: number; tareKg: number; weighedAt: string; scaleId: number | null },
+    actor: IdName,
+    memo?: string,
+  ) {
+    m.weighing = {
+      grossKg: round1(w.grossKg),
+      tareKg: round1(w.tareKg),
+      netKg: round1(w.grossKg - w.tareKg),
+      weighedAt: w.weighedAt,
+      source: 'MQTT',
+      scaleId: w.scaleId,
+    };
+    applyTransition(m, 'RECEIVED', actor, memo ?? mqttMemo(w.scaleId ?? 0));
+  },
+  addLateWarning(m: StoredManifest, messageId: string) {
+    m.history.push(lateEntry(m.status, messageId, toOffsetIso(new Date())));
   },
 };
 export type MockStoredManifest = StoredManifest;

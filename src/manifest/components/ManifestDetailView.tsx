@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, CalendarClock, Clock, FlaskConical, Package, RefreshCw, Scale, Truck } from 'lucide-react';
-import type { Company, ManifestDetail, ManifestStatus, ManifestUser, WeighingRequest } from '../types';
+import { AlertTriangle, Building2, CalendarClock, Clock, FlaskConical, Package, RefreshCw, Scale, Truck } from 'lucide-react';
+import type { Company, ManifestDetail, ManifestStatus, ManifestUser, WeighingRequest, WeighingSource } from '../types';
 import {
   STATUS_LABEL,
   TRANSITION_LABEL,
@@ -8,6 +8,7 @@ import {
   formatKg,
   formatPickupDate,
   formatWindow,
+  isLateWeighing,
 } from '../labels';
 import { USE_MOCK, getManifest, listCompanies, transitionManifest, weighManifest } from '../manifestApi';
 import { MOCK_MISSING_MANIFEST_ID, mockServer } from '../mock/mockServer';
@@ -124,6 +125,9 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
     );
   }
 
+  const lateCount = detail.history.filter(isLateWeighing).length;
+  // 현재 상태를 만든 행. 늦은 계근 경고는 상태를 바꾸지 않으므로 뺀다
+  const currentIndex = detail.history.reduce((last, h, i) => (isLateWeighing(h) ? last : i), -1);
   const hasActions = detail.allowedTransitions.length > 0 || detail.canWeigh;
 
   return (
@@ -277,6 +281,7 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
         <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-4">
           <Scale className="w-5 h-5 text-teal-600" />
           계근 정보
+          {detail.weighing && <SourceBadge source={detail.weighing.source} />}
         </h3>
         {detail.weighing ? (
           <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
@@ -296,6 +301,12 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
         ) : (
           <p className="text-sm text-gray-400">아직 계근 전입니다.</p>
         )}
+        {lateCount > 0 && (
+          <p className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            입고 뒤에 늦게 온 계근 {lateCount}건을 무시했습니다. 위 무게는 바뀌지 않았습니다.
+          </p>
+        )}
       </section>
 
       {/* 이력 타임라인 */}
@@ -305,28 +316,44 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
           이력
         </h3>
         <ol className="relative border-l-2 border-gray-100 ml-2 space-y-5">
-          {detail.history.map((h, i) => (
-            <li key={`${h.at}-${i}`} className="ml-5">
-              <span
-                className={`absolute -left-[7px] w-3 h-3 rounded-full ring-4 ring-white ${
-                  i === detail.history.length - 1 ? 'bg-green-500' : 'bg-gray-300'
-                }`}
-              />
-              <div className="flex items-center gap-2 flex-wrap text-sm">
-                {h.from && (
-                  <>
-                    <span className="text-gray-400">{STATUS_LABEL[h.from]}</span>
-                    <span className="text-gray-300">→</span>
-                  </>
-                )}
-                <StatusBadge status={h.to} />
-              </div>
-              <p className="text-xs text-gray-500 mt-1">
-                {formatDateTime(h.at)} · {h.actor.name}
-              </p>
-              {h.memo && <p className="text-sm text-gray-700 mt-1 bg-gray-50 rounded-lg px-3 py-1.5">{h.memo}</p>}
-            </li>
-          ))}
+          {detail.history.map((h, i) =>
+            isLateWeighing(h) ? (
+              <li key={`${h.at}-${i}`} className="ml-5" data-testid="late-weighing">
+                <span className="absolute -left-[7px] w-3 h-3 rounded-full ring-4 ring-white bg-amber-400" />
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                  <p className="text-sm font-bold text-amber-800 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4" />
+                    늦은 계근 경고 · 상태 변화 없음
+                  </p>
+                  <p className="text-xs text-amber-800 mt-1">
+                    {formatDateTime(h.at)} · {h.actor.name}
+                  </p>
+                  <p className="text-xs text-amber-900 mt-1 break-all">{h.memo}</p>
+                </div>
+              </li>
+            ) : (
+              <li key={`${h.at}-${i}`} className="ml-5">
+                <span
+                  className={`absolute -left-[7px] w-3 h-3 rounded-full ring-4 ring-white ${
+                    i === currentIndex ? 'bg-green-500' : 'bg-gray-300'
+                  }`}
+                />
+                <div className="flex items-center gap-2 flex-wrap text-sm">
+                  {h.from && (
+                    <>
+                      <span className="text-gray-400">{STATUS_LABEL[h.from]}</span>
+                      <span className="text-gray-300">→</span>
+                    </>
+                  )}
+                  <StatusBadge status={h.to} />
+                </div>
+                <p className="text-xs text-gray-500 mt-1">
+                  {formatDateTime(h.at)} · {h.actor.name}
+                </p>
+                {h.memo && <p className="text-sm text-gray-700 mt-1 bg-gray-50 rounded-lg px-3 py-1.5">{h.memo}</p>}
+              </li>
+            ),
+          )}
         </ol>
       </section>
 
@@ -389,6 +416,19 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
         </section>
       )}
     </div>
+  );
+}
+
+function SourceBadge({ source }: { source: WeighingSource }) {
+  const mqtt = source === 'MQTT';
+  return (
+    <span
+      className={`px-2 py-0.5 rounded-full border text-xs font-bold ${
+        mqtt ? 'bg-teal-50 text-teal-700 border-teal-200' : 'bg-gray-100 text-gray-600 border-gray-200'
+      }`}
+    >
+      {mqtt ? 'MQTT 계근기' : 'MANUAL 수기'}
+    </span>
   );
 }
 

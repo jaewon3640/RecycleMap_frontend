@@ -1,0 +1,55 @@
+// 계근 연동 API 모듈. 다른 모듈과 같이 VITE_USE_MOCK 하나로 목과 실제 호출을 바꾼다.
+//   VITE_USE_MOCK=true → src/weighing/mock/weighingMock.ts
+//   그 외              → 실제 백엔드 (src/api.ts 인스턴스, 401 인터셉터 그대로)
+import api from '../api';
+import { USE_MOCK } from '../manifest/manifestApi';
+import type { ManifestDetail } from '../manifest/types';
+import { weighingMock } from './mock/weighingMock';
+import type {
+  DiscardRequest,
+  FeedPage,
+  ListFeedParams,
+  ListPendingParams,
+  PendingPage,
+  ResolveRequest,
+  WeighingScale,
+} from './types';
+
+export async function listScales(processorId: number): Promise<WeighingScale[]> {
+  if (USE_MOCK) return weighingMock.listScales(processorId);
+  const { data } = await api.get<WeighingScale[]>('/api/scales', { params: { processorId } });
+  return data ?? [];
+}
+
+export async function listFeed(params: ListFeedParams): Promise<FeedPage> {
+  if (USE_MOCK) return weighingMock.listFeed(params);
+  const { data } = await api.get<FeedPage>('/api/weighing-feed', {
+    params: { processorId: params.processorId, cursor: params.cursor || undefined, size: params.size },
+  });
+  return { items: data.items ?? [], nextCursor: data.nextCursor ?? null };
+}
+
+export async function listPendingReadings(params: ListPendingParams): Promise<PendingPage> {
+  if (USE_MOCK) return weighingMock.listPending(params);
+  const { data } = await api.get<PendingPage>('/api/pending-readings', {
+    params: {
+      processorId: params.processorId,
+      status: params.status ?? 'PENDING',
+      cursor: params.cursor || undefined,
+      size: params.size,
+    },
+  });
+  return { items: data.items ?? [], nextCursor: data.nextCursor ?? null };
+}
+
+export async function resolvePending(id: number, body: ResolveRequest): Promise<ManifestDetail> {
+  if (USE_MOCK) return weighingMock.resolve(id, body);
+  const { data } = await api.post<ManifestDetail>(`/api/pending-readings/${id}/resolve`, body);
+  return data;
+}
+
+// 응답 본문의 모양은 계약에 없어서 쓰지 않는다
+export async function discardPending(id: number, body: DiscardRequest): Promise<void> {
+  if (USE_MOCK) return weighingMock.discard(id, body);
+  await api.post(`/api/pending-readings/${id}/discard`, body);
+}

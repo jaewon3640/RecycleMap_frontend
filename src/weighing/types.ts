@@ -1,0 +1,95 @@
+// MQTT 계근 연동 계약(mqtt-api-contract.md) 타입 정의.
+// 계약을 바꿔야 하면 이 파일보다 계약 문서를 먼저 고친다.
+import type { ManifestSummary } from '../manifest/types';
+
+// ───────────── 계근기 (§3 GET /api/scales) ─────────────
+export interface WeighingScale {
+  id: number;
+  processorId: number;
+  name: string;
+  status: string; // 계약에는 "ACTIVE"만 적혀 있다
+}
+
+// ───────────── 수신 현황 (§3 GET /api/weighing-feed) ─────────────
+export type FeedResult = 'MATCHED' | 'PENDING' | 'DUPLICATE_IGNORED' | 'LATE_IGNORED';
+export type PendingReason = 'UNKNOWN_SCALE' | 'NO_CANDIDATE' | 'MULTIPLE_CANDIDATES' | 'INVALID_PAYLOAD';
+
+export const PENDING_REASONS: PendingReason[] = [
+  'UNKNOWN_SCALE',
+  'NO_CANDIDATE',
+  'MULTIPLE_CANDIDATES',
+  'INVALID_PAYLOAD',
+];
+
+// messageId는 유일하지 않다: 중복 수신(DUPLICATE_IGNORED) 행은 처음 받은 행과 같은 값을 갖는다.
+// 값 오류(INVALID_PAYLOAD)로 읽지 못한 필드는 null이다.
+export interface FeedItem {
+  messageId: string;
+  scaleId: number | null;
+  plate: string | null;
+  netKg: number | null;
+  measuredAt: string | null;
+  receivedAt: string;
+  result: FeedResult;
+  manifestId: number | null;
+  pendingId: number | null;
+  reason: PendingReason | null;
+}
+
+export interface FeedPage {
+  items: FeedItem[];
+  nextCursor: string | null;
+}
+
+export interface ListFeedParams {
+  processorId: number;
+  cursor?: string | null;
+  size?: number;
+}
+
+// ───────────── 보류 큐 (§2 pending_reading + candidates) ─────────────
+export type PendingStatus = 'PENDING' | 'RESOLVED' | 'DISCARDED';
+
+export interface PendingReading {
+  id: number;
+  messageId: string;
+  processorId: number;
+  scaleId: number | null;
+  plate: string | null;
+  grossKg: number | null;
+  tareKg: number | null;
+  measuredAt: string | null;
+  reason: PendingReason;
+  rawPayload: string;
+  status: PendingStatus;
+  resolvedManifestId: number | null;
+  resolvedBy: number | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  candidates: ManifestSummary[]; // 그 처리 회사의 IN_TRANSIT 인계서
+}
+
+export interface PendingPage {
+  items: PendingReading[];
+  nextCursor: string | null;
+}
+
+export interface ListPendingParams {
+  processorId: number;
+  status?: PendingStatus; // 계약 기본 PENDING
+  cursor?: string | null;
+  size?: number;
+}
+
+export interface ResolveRequest {
+  manifestId: number;
+  grossKg: number | null; // null이면 보류 행의 값. INVALID_PAYLOAD는 필수
+  tareKg: number | null;
+}
+
+export interface DiscardRequest {
+  memo: string; // 필수
+}
+
+// ───────────── 오류 (§4 추가분. 나머지는 W3와 같다) ─────────────
+export type WeighingErrorCode = 'PENDING_READING_NOT_FOUND' | 'ALREADY_RESOLVED';
