@@ -5,11 +5,13 @@ import { REASON_LABEL, RESULT_LABEL } from '../labels';
 import { weighingMock, type SimulateKind } from '../mock/weighingMock';
 
 const KINDS: Array<{ kind: SimulateKind; label: string }> = [
-  { kind: 'MATCHED', label: '정상' },
+  { kind: 'SINGLE', label: '정상' },
+  { kind: 'PROPORTIONAL', label: '여러 곳 배차' },
   { kind: 'UNKNOWN_SCALE', label: REASON_LABEL.UNKNOWN_SCALE },
   { kind: 'NO_CANDIDATE', label: REASON_LABEL.NO_CANDIDATE },
   { kind: 'MULTIPLE_CANDIDATES', label: REASON_LABEL.MULTIPLE_CANDIDATES },
   { kind: 'INVALID_PAYLOAD', label: REASON_LABEL.INVALID_PAYLOAD },
+  { kind: 'BROKEN_JSON', label: '깨진 JSON' },
   { kind: 'DUPLICATE_IGNORED', label: '중복' },
   { kind: 'LATE_IGNORED', label: '늦은 계근' },
 ];
@@ -24,7 +26,11 @@ export function MockScalePanel({ processorId, onSent }: { processorId: number; o
       setMessage(`'${label}' 조건에 맞는 차량이 없습니다. 목 데이터를 초기화하세요.`);
       return;
     }
-    const target = item.manifestId ? ` · 인계서 #${item.manifestId}` : item.pendingId ? ` · 보류 #${item.pendingId}` : '';
+    const target = item.manifestIds.length
+      ? ` · 인계서 ${item.manifestIds.map((id) => `#${id}`).join(', ')}`
+      : item.pendingId
+        ? ` · 보류 #${item.pendingId}`
+        : '';
     setMessage(`${item.plate ?? '번호판 없음'} → ${RESULT_LABEL[item.result]}${target}`);
     onSent();
   };

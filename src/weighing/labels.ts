@@ -1,6 +1,6 @@
 import { getApiError } from '../api';
 import { describeError, type ErrorView } from '../manifest/components/ErrorNotice';
-import type { FeedResult, PendingReason } from './types';
+import type { FeedResult, PendingReason, PendingStatus } from './types';
 
 export const RESULT_LABEL: Record<FeedResult, string> = {
   MATCHED: '매칭됨',
@@ -16,6 +16,12 @@ export const RESULT_STYLE: Record<FeedResult, string> = {
   LATE_IGNORED: 'bg-orange-50 text-orange-700 border-orange-200',
 };
 
+export const STATUS_LABEL: Record<PendingStatus, string> = {
+  PENDING: '처리 대기',
+  RESOLVED: '매칭 완료',
+  DISCARDED: '폐기',
+};
+
 export const REASON_LABEL: Record<PendingReason, string> = {
   UNKNOWN_SCALE: '모르는 계근기',
   NO_CANDIDATE: '맞는 인계서 없음',
@@ -25,8 +31,8 @@ export const REASON_LABEL: Record<PendingReason, string> = {
 
 export const REASON_HINT: Record<PendingReason, string> = {
   UNKNOWN_SCALE: '이 처리 회사에 등록되지 않은 계근기 번호입니다.',
-  NO_CANDIDATE: '이 차량에 실린 운반 중 인계서를 찾지 못했습니다.',
-  MULTIPLE_CANDIDATES: '이 차량에 운반 중인 인계서가 여러 건이라 하나를 정하지 못했습니다.',
+  NO_CANDIDATE: '이 차량의 확정 배차에서 운반 중인 인계서를 찾지 못했습니다.',
+  MULTIPLE_CANDIDATES: '배차 없이 이 차량과 엮인 운반 중 인계서가 여러 건이라 하나를 정하지 못했습니다.',
   INVALID_PAYLOAD: '무게나 필수값이 잘못되었습니다. 원문을 보고 무게를 직접 입력하세요.',
 };
 

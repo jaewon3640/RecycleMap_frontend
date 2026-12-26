@@ -13,6 +13,8 @@ export type ManifestStatus =
   | 'CANCELLED'
   | 'REJECTED';
 export type WeighingSource = 'MQTT' | 'MANUAL';
+// mqtt-api-contract.md §5b-2. PROPORTIONAL: 트럭을 한 번 달아 신고량 비율로 나눈 건
+export type WeighingAllocation = 'SINGLE' | 'PROPORTIONAL';
 export type CompanySource = 'PUBLIC' | 'SYNTH';
 
 export const MANIFEST_STATUSES: ManifestStatus[] = [
@@ -92,9 +94,12 @@ export interface Weighing {
   weighedAt: string;
   source: WeighingSource;
   scaleId: number | null;
+  allocation: WeighingAllocation;
+  truckNetKg: number | null; // 나누기 전 트럭 전체 순중량
 }
 
 export interface HistoryEntry {
+  kind: 'TRANSITION' | 'WARNING'; // mqtt-api-contract.md §5b-6. WARNING은 상태 변화 없음(from = to)
   from: ManifestStatus | null;
   to: ManifestStatus;
   actor: IdName;

@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { mockServer } from '../../manifest/mock/mockServer';
 import { USE_MOCK } from '../../manifest/manifestApi';
-import { formatDateTime, formatKg } from '../../manifest/labels';
+import { formatKg } from '../../manifest/labels';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { FIELD, Field, MOCK_TOOL, PRIMARY } from '../../settlement/components/shared';
 import { weighingMock } from '../mock/weighingMock';
 import { discardPending, resolvePending } from '../weighingApi';
 import type { PendingReading } from '../types';
 import { REASON_HINT, describeWeighingError } from '../labels';
+import { RawMessage } from './PendingClosed';
 import type { PendingDone } from './PendingScreen';
 
 interface PendingActionsProps {
@@ -80,13 +81,7 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
   return (
     <div className="bg-gray-50 rounded-2xl p-4 mb-3 space-y-4">
       <p className="text-sm text-gray-700">{REASON_HINT[pending.reason]}</p>
-      <div>
-        <p className="text-sm font-medium text-gray-700 mb-1">받은 원문</p>
-        <pre className="font-sans text-xs bg-white border border-gray-200 rounded-lg p-3 whitespace-pre-wrap break-all">
-          {pending.rawPayload}
-        </pre>
-        <p className="text-xs text-gray-500 mt-1">계근 시각 {formatDateTime(pending.measuredAt)}</p>
-      </div>
+      <RawMessage pending={pending} />
 
       <form onSubmit={submitMatch} aria-label="매칭" className="space-y-3">
         <fieldset>

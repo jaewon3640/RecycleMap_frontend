@@ -123,7 +123,7 @@ interface MockDb {
   manifests: StoredManifest[];
 }
 
-const STORAGE_KEY = 'mockManifestDb.v5'; // v5: 계근 연동(MQTT) 확인용 운반 중·계근기 입고 건 추가
+const STORAGE_KEY = 'mockManifestDb.v6'; // v6: 이력 kind, 계근 비례 배분(allocation·truckNetKg)
 const LATENCY_MS = 250;
 
 // 계근기 시스템 사용자 (mqtt-api-contract.md §1-2, 로그인 불가)
@@ -137,6 +137,13 @@ function actorOf(userId: number): IdName {
 
 function minutesAgo(min: number): string {
   return toOffsetIso(new Date(Date.now() - min * 60_000));
+}
+
+// back일 전(KST) hour시부터 지금까지 몇 분인지. 배차 날짜와 계근 날짜를 맞출 때 쓴다.
+function minutesSinceKst(back: number, hour: number): number {
+  const KST = 9 * 3_600_000;
+  const midnight = Math.floor((Date.now() + KST) / 86_400_000) * 86_400_000 - KST;
+  return (Date.now() - (midnight - back * 86_400_000 + hour * 3_600_000)) / 60_000;
 }
 
 function dayFromToday(offset: number): string {
@@ -169,6 +176,7 @@ function seed(): MockDb {
       pickup?: SeedPickup;
       startMin?: number; // 몇 분 전에 요청됐나. 없으면 순번으로 정한다
       scaleId?: number; // 있으면 계근기(MQTT)가 입고시킨 건
+      shareKg?: number; // 있으면 트럭 순중량(gross - tare) 중 이 인계서 몫(비례 배분)
       lateMessageId?: string; // 있으면 입고 뒤 늦게 온 계근 경고 행을 붙인다
     } = {},
   ) => {
@@ -191,6 +199,7 @@ function seed(): MockDb {
       }
     };
     const history: HistoryEntry[] = path.map((to, i) => ({
+      kind: 'TRANSITION',
       from: i === 0 ? null : path[i - 1],
       to,
       actor: actorOf(actorFor(to)),
@@ -231,10 +240,12 @@ function seed(): MockDb {
           ? {
               grossKg: gross,
               tareKg: tare,
-              netKg: round1(gross - tare),
+              netKg: opts.shareKg ?? round1(gross - tare),
               weighedAt: receivedAt,
               source: opts.scaleId === undefined ? 'MANUAL' : 'MQTT',
               scaleId: opts.scaleId ?? null,
+              allocation: opts.shareKg === undefined ? 'SINGLE' : 'PROPORTIONAL',
+              truckNetKg: round1(gross - tare),
             }
           : null,
       history,
@@ -289,19 +300,26 @@ function seed(): MockDb {
   make(13, 31, 1, 1200, P.slice(0, 1));
   make(19, 31, 3, 900, P.slice(0, 1));
   make(27, 31, 5, 1400, P.slice(0, 1));
-  // 계근 연동(MQTT) 확인용 #135~#138. 차량에 실린 모습은 배차 목의 시드(CONFIRMED 배차)에 있다.
-  // 135·136: 같은 차량에 실린 운반 중 2건(→ MULTIPLE_CANDIDATES), 137·138: 계근기가 이미 입고시킨 건
+  // 계근 연동(MQTT) 확인용 #135~#141. 차량에 실린 모습은 배차 목의 시드(CONFIRMED 배차)에 있다.
+  // 135·136: 한 배차의 운반 중 2건(→ 비례 배분)
   make(12, 30, 1, 1400, P.slice(0, 3), { transporterId: 20, startMin: 300 });
   make(14, 30, 4, 2200, P.slice(0, 3), { transporterId: 20, startMin: 280 });
-  make(17, 30, 2, 1800, P.slice(0, 4), {
-    transporterId: 21,
-    startMin: 260,
-    gross: 15790,
+  // 137·138: 어제 14시에 트럭 한 대를 한 번 달아 나눈 2건. 14시 30분에 늦은 계근이 와서 둘 다 경고가 있다
+  const truck = { transporterId: 21, startMin: minutesSinceKst(1, 12.5), gross: 16830, tare: 14000, scaleId: 7 };
+  const [share137, share138] = allocateNet(truck.gross - truck.tare, [1800, 1000]);
+  make(17, 30, 2, 1800, P.slice(0, 4), { ...truck, shareKg: share137, lateMessageId: MOCK_LATE_MESSAGE_ID });
+  make(23, 30, 1, 1000, P.slice(0, 4), { ...truck, shareKg: share138, lateMessageId: MOCK_LATE_MESSAGE_ID });
+  // 139·140: 배차 없이 직접 배정된 △△물류의 운반 중 2건(→ MULTIPLE_CANDIDATES)
+  make(11, 30, 4, 1300, P.slice(0, 3), { transporterId: 21, startMin: 240 });
+  make(19, 30, 1, 1100, P.slice(0, 3), { transporterId: 21, startMin: 220 });
+  // 141: 그제 계근기가 한 건만 달아 입고시킨 건
+  make(15, 30, 1, 1600, P.slice(0, 4), {
+    transporterId: 20,
+    startMin: minutesSinceKst(2, 12.5),
+    gross: 15580,
     tare: 14000,
-    scaleId: 7,
-    lateMessageId: 'c1d5a0de-0000-4000-8000-000000000137',
+    scaleId: 8,
   });
-  make(23, 30, 1, 1000, P.slice(0, 4), { transporterId: 21, startMin: 200, gross: 15020, tare: 14000, scaleId: 8 });
 
   return { seq: id, manifests: [...seedProcessed(), ...manifests] };
 }
@@ -337,6 +355,7 @@ function seedProcessed(): StoredManifest[] {
         processorId === 30 ? 3 : 97,
       ];
       const history: HistoryEntry[] = path.map((to, k) => ({
+        kind: 'TRANSITION',
         from: k === 0 ? null : path[k - 1],
         to,
         actor: actorOf(actors[k]),
@@ -367,6 +386,8 @@ function seedProcessed(): StoredManifest[] {
           weighedAt: history[3].at,
           source: 'MANUAL',
           scaleId: null,
+          allocation: 'SINGLE',
+          truckNetKg: netKg,
         },
         history,
       });
@@ -394,11 +415,11 @@ function saveDb(db: MockDb): void {
 }
 
 // 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
-export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v3';
+export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v4';
 // 정산 목(src/settlement/mock)의 저장소. 원장이 인계서에서 나오므로 함께 지운다.
 export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v1';
 // 계근 수신 목(src/weighing/mock)의 저장소. 수신 피드가 인계서의 계근을 가리키므로 함께 지운다.
-export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v1';
+export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v2';
 
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
@@ -449,9 +470,29 @@ function mqttMemo(scaleId: number): string {
   return `MQTT 계근 scale #${scaleId}`;
 }
 
+// 시드의 늦은 계근 메시지. 수신 현황 목이 같은 값으로 LATE_IGNORED 행을 만든다.
+export const MOCK_LATE_MESSAGE_ID = 'c1d5a0de-0000-4000-8000-000000000137';
+
+// 트럭 순중량을 신고량 비율로 나눈다 (mqtt-api-contract.md §5b-2). declared는 정지점 순서이고,
+// 반올림 나머지는 마지막에 더한다. 합이 정확히 맞도록 0.1kg 단위 정수로 계산한다.
+export function allocateNet(truckNetKg: number, declared: number[]): number[] {
+  const total = Math.round(truckNetKg * 10);
+  const sum = declared.reduce((s, kg) => s + kg, 0);
+  const shares = declared.map((kg) => Math.round((total * kg) / sum));
+  shares[shares.length - 1] += total - shares.reduce((s, x) => s + x, 0);
+  return shares.map((x) => x / 10);
+}
+
 // 늦게 온 계근: 상태는 그대로 두고 경고 행만 남긴다 (mqtt-api-contract.md §1-4)
 function lateEntry(status: ManifestStatus, messageId: string, at: string): HistoryEntry {
-  return { from: status, to: status, actor: MOCK_SCALE_USER, at, memo: `늦게 온 계근 무시: messageId ${messageId}` };
+  return {
+    kind: 'WARNING',
+    from: status,
+    to: status,
+    actor: MOCK_SCALE_USER,
+    at,
+    memo: `늦게 온 계근 무시: messageId ${messageId}`,
+  };
 }
 
 function round1(n: number): number {
@@ -551,7 +592,7 @@ function toDetail(m: StoredManifest, u: ManifestUser): ManifestDetail {
 
 function applyTransition(m: StoredManifest, to: ManifestStatus, actor: IdName, memo: string | null) {
   const at = toOffsetIso(new Date());
-  m.history.push({ from: m.status, to, actor: { id: actor.id, name: actor.name }, at, memo });
+  m.history.push({ kind: 'TRANSITION', from: m.status, to, actor: { id: actor.id, name: actor.name }, at, memo });
   m.status = to;
   m.version += 1;
   m.updatedAt = at;
@@ -642,7 +683,7 @@ export const mockServer = {
         createdAt: at,
         updatedAt: at,
         weighing: null,
-        history: [{ from: null, to: 'REQUESTED', actor: { id: u.id, name: u.name }, at, memo: null }],
+        history: [{ kind: 'TRANSITION', from: null, to: 'REQUESTED', actor: { id: u.id, name: u.name }, at, memo: null }],
       };
       db.manifests.push(m);
       saveDb(db);
@@ -723,6 +764,8 @@ export const mockServer = {
         weighedAt,
         source: 'MANUAL',
         scaleId: null,
+        allocation: 'SINGLE',
+        truckNetKg: round1(grossKg - tareKg),
       };
       applyTransition(m, 'RECEIVED', u, null);
       saveDb(db);
@@ -761,6 +804,8 @@ export const mockServer = {
       weighedAt: toOffsetIso(new Date()),
       source: 'MANUAL',
       scaleId: null,
+      allocation: 'SINGLE',
+      truckNetKg: 1000,
     };
     applyTransition(m, 'RECEIVED', processorUser, null);
     saveDb(db);
@@ -784,19 +829,23 @@ export const mockManifestStore = {
   },
   toDetail,
   // 계근기 계근 기록 + RECEIVED 전이. 자동 매칭과 보류 큐의 수동 매칭이 같이 쓴다. 상태 검사는 호출하는 쪽이 한다.
+  // shareKg를 주면 비례 배분: gross·tare는 트럭 값 그대로 두고 netKg만 나눈 몫으로 적는다.
   receiveByScale(
     m: StoredManifest,
-    w: { grossKg: number; tareKg: number; weighedAt: string; scaleId: number | null },
+    w: { grossKg: number; tareKg: number; weighedAt: string; scaleId: number | null; shareKg?: number },
     actor: IdName,
     memo?: string,
   ) {
+    const truckNetKg = round1(w.grossKg - w.tareKg);
     m.weighing = {
       grossKg: round1(w.grossKg),
       tareKg: round1(w.tareKg),
-      netKg: round1(w.grossKg - w.tareKg),
+      netKg: w.shareKg ?? truckNetKg,
       weighedAt: w.weighedAt,
       source: 'MQTT',
       scaleId: w.scaleId,
+      allocation: w.shareKg === undefined ? 'SINGLE' : 'PROPORTIONAL',
+      truckNetKg,
     };
     applyTransition(m, 'RECEIVED', actor, memo ?? mqttMemo(w.scaleId ?? 0));
   },

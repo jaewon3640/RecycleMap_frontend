@@ -42,14 +42,19 @@ export const COMPANY_ROLE_LABEL: Record<CompanyRole, string> = {
   PROCESSOR: '처리',
 };
 
-// 늦게 온 계근 경고 행(mqtt-api-contract.md §1-4). 구분 필드가 따로 없어 계약에 적힌 memo 머리말로 알아본다.
-export function isLateWeighing(h: HistoryEntry): boolean {
-  return h.memo?.startsWith('늦게 온 계근 무시') ?? false;
+// 상태를 바꾸지 않는 경고 행 (mqtt-api-contract.md §5b-6). memo 문구로 판단하지 않는다.
+export function isWarning(h: HistoryEntry): boolean {
+  return h.kind === 'WARNING';
 }
 
 export function formatKg(kg: number | null | undefined): string {
   if (kg === null || kg === undefined) return '-';
   return `${kg.toLocaleString('ko-KR', { maximumFractionDigits: 1 })} kg`;
+}
+
+// 전체에서 차지하는 비율 (예: 64.3%)
+export function formatShare(part: number, total: number): string {
+  return `${((part / total) * 100).toFixed(1)}%`;
 }
 
 export function formatDateTime(iso: string | null | undefined): string {

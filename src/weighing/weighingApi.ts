@@ -24,7 +24,13 @@ export async function listScales(processorId: number): Promise<WeighingScale[]> 
 export async function listFeed(params: ListFeedParams): Promise<FeedPage> {
   if (USE_MOCK) return weighingMock.listFeed(params);
   const { data } = await api.get<FeedPage>('/api/weighing-feed', {
-    params: { processorId: params.processorId, cursor: params.cursor || undefined, size: params.size },
+    params: {
+      processorId: params.processorId,
+      scaleId: params.scaleId,
+      result: params.result,
+      cursor: params.cursor || undefined,
+      size: params.size,
+    },
   });
   return { items: data.items ?? [], nextCursor: data.nextCursor ?? null };
 }
@@ -35,6 +41,7 @@ export async function listPendingReadings(params: ListPendingParams): Promise<Pe
     params: {
       processorId: params.processorId,
       status: params.status ?? 'PENDING',
+      reason: params.reason,
       cursor: params.cursor || undefined,
       size: params.size,
     },

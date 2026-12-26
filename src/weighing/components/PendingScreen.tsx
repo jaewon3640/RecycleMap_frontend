@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, RefreshCw } from 'lucide-react';
 import { formatDateTime, formatKg } from '../../manifest/labels';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
-import { Card, Empty, SECONDARY, Spinner } from '../../settlement/components/shared';
+import { Card, Empty, FIELD, Field, SECONDARY, Spinner } from '../../settlement/components/shared';
 import { listPendingReadings } from '../weighingApi';
-import { PENDING_REASONS, type PendingReading, type PendingReason } from '../types';
-import { REASON_LABEL, describeWeighingError } from '../labels';
+import { PENDING_REASONS, type PendingReading, type PendingReason, type PendingStatus } from '../types';
+import { REASON_LABEL, STATUS_LABEL, describeWeighingError } from '../labels';
 import { PendingActions } from './PendingActions';
+import { PendingClosed } from './PendingClosed';
 
 const PAGE_SIZE = 20;
 
@@ -27,6 +28,7 @@ interface PendingScreenProps {
 // 입력 중인 폼이 사라지지 않도록 자동 새로 고침은 하지 않는다.
 export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, onOpenManifest }: PendingScreenProps) {
   const [reason, setReason] = useState<PendingReason | ''>('');
+  const [status, setStatus] = useState<PendingStatus>('PENDING');
   const [items, setItems] = useState<PendingReading[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,7 +43,13 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
       setBusy(true);
       setError(null);
       try {
-        const page = await listPendingReadings({ processorId, cursor, size: PAGE_SIZE });
+        const page = await listPendingReadings({
+          processorId,
+          status,
+          reason: reason || undefined,
+          cursor,
+          size: PAGE_SIZE,
+        });
         if (seq !== requestSeq.current) return;
         setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
         setNextCursor(page.nextCursor);
@@ -54,8 +62,15 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
         }
       }
     },
-    [processorId],
+    [processorId, status, reason],
   );
+
+  // 필터가 바뀌면(load가 바뀜) 앞선 목록을 비운다. 늦게 온 앞선 응답은 requestSeq가 버린다
+  useEffect(() => {
+    setItems([]);
+    setNextCursor(null);
+    setLoading(true);
+  }, [load]);
 
   useEffect(() => {
     load(null);
@@ -67,17 +82,30 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
     load(null);
   };
 
-  if (loading) return <Spinner />;
-  const visible = reason ? items.filter((p) => p.reason === reason) : items;
+  const openMissing = !loading && !error && openId !== undefined && !items.some((p) => p.id === openId);
 
   return (
     <>
+      <div>
+        <Field label="처리 상태">
+          <select value={status} onChange={(e) => setStatus(e.target.value as PendingStatus)} className={FIELD}>
+            {(Object.keys(STATUS_LABEL) as PendingStatus[]).map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABEL[s]}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="사유 필터">
         {(['', ...PENDING_REASONS] as const).map((r) => (
           <button
             key={r || 'ALL'}
             aria-pressed={reason === r}
-            onClick={() => setReason(r)}
+            onClick={() => {
+              setReason(r);
+              if (r !== reason) onOpenChange(undefined);
+            }}
             className={`px-3 py-1.5 rounded-full text-sm font-semibold border transition-colors ${
               reason === r
                 ? 'bg-gray-900 text-white border-gray-900'
@@ -106,13 +134,20 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
       )}
       <ErrorNotice error={error} describe={describeWeighingError} />
 
-      {!(error && items.length === 0) && (
+      {openMissing && (
+        <p className="text-sm text-gray-600">
+          보류 #{openId} 건은 지금 보이는 목록에 없습니다. 이미 처리됐으면 처리 상태를 바꿔 보세요.
+        </p>
+      )}
+
+      {loading && <Spinner />}
+      {!loading && !(error && items.length === 0) && (
         <Card title="보류 큐">
-          {visible.length === 0 ? (
-            <Empty>{reason ? '불러온 목록에 이 사유의 보류 건이 없습니다.' : '처리할 보류 건이 없습니다.'}</Empty>
+          {items.length === 0 ? (
+            <Empty>{reason || status !== 'PENDING' ? '조건에 맞는 보류 건이 없습니다.' : '처리할 보류 건이 없습니다.'}</Empty>
           ) : (
             <ul className="divide-y divide-gray-100" data-testid="pending-list">
-              {visible.map((p) => {
+              {items.map((p) => {
                 const open = p.id === openId;
                 return (
                   <li key={p.id}>
@@ -136,7 +171,12 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
                       </span>
                       <span className="ml-auto text-xs text-gray-500">{formatDateTime(p.createdAt)}</span>
                     </button>
-                    {open && <PendingActions pending={p} onDone={finish} onReload={() => load(null)} />}
+                    {open &&
+                      (p.status === 'PENDING' ? (
+                        <PendingActions pending={p} onDone={finish} onReload={() => load(null)} />
+                      ) : (
+                        <PendingClosed pending={p} onOpenManifest={onOpenManifest} />
+                      ))}
                   </li>
                 );
               })}

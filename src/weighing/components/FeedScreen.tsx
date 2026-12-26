@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, RefreshCw } from 'lucide-react';
 import { formatDateTime, formatKg } from '../../manifest/labels';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Card, Empty, FIELD, Field, SECONDARY, Spinner } from '../../settlement/components/shared';
 import { listFeed, listScales } from '../weighingApi';
-import type { FeedItem, WeighingScale } from '../types';
+import { FEED_RESULTS, type FeedItem, type FeedResult, type WeighingScale } from '../types';
 import { REASON_LABEL, RESULT_LABEL, RESULT_STYLE, describeWeighingError } from '../labels';
+import { AllocationDetail } from './AllocationDetail';
 
 const PAGE_SIZE = 20;
 const MAX_SIZE = 100; // 목록 API의 size 상한 (W3)
@@ -22,6 +23,8 @@ interface FeedScreenProps {
 export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPending }: FeedScreenProps) {
   const [scales, setScales] = useState<WeighingScale[]>([]);
   const [scaleId, setScaleId] = useState('');
+  const [result, setResult] = useState<FeedResult | ''>('');
+  const [openMessageId, setOpenMessageId] = useState<string | null>(null); // 배분 내역을 펼친 행
   const [items, setItems] = useState<FeedItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -29,6 +32,7 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const inFlight = useRef(false);
+  const generation = useRef(0); // 필터가 바뀌면 올려서 앞선 필터의 응답을 버린다
   const shown = useRef(0); // 지금 보이는 행 수. 새로 고쳐도 '더 보기'로 펼친 만큼 유지한다
 
   useEffect(() => {
@@ -41,10 +45,18 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
     async (cursor: string | null) => {
       if (inFlight.current) return;
       inFlight.current = true;
+      const started = generation.current;
       setBusy(true);
       try {
         const size = cursor ? PAGE_SIZE : Math.min(MAX_SIZE, Math.max(PAGE_SIZE, shown.current));
-        const page = await listFeed({ processorId, cursor, size });
+        const page = await listFeed({
+          processorId,
+          scaleId: scaleId ? Number(scaleId) : undefined,
+          result: result || undefined,
+          cursor,
+          size,
+        });
+        if (started !== generation.current) return;
         setItems((prev) => {
           const next = cursor ? [...prev, ...page.items] : page.items;
           shown.current = next.length;
@@ -54,18 +66,31 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
         setUpdatedAt(new Date());
         setError(null);
       } catch (err) {
-        setError(err); // 이미 받은 목록은 그대로 둔다
+        if (started === generation.current) setError(err); // 이미 받은 목록은 그대로 둔다
       } finally {
-        inFlight.current = false;
-        setBusy(false);
-        setLoading(false);
+        if (started === generation.current) {
+          inFlight.current = false;
+          setBusy(false);
+          setLoading(false);
+        }
       }
     },
-    [processorId],
+    [processorId, scaleId, result],
   );
 
+  // 처음과 필터가 바뀔 때(load가 바뀜): 앞선 요청을 기다리지 않고 첫 쪽부터 다시 받는다
   useEffect(() => {
+    generation.current += 1;
+    inFlight.current = false;
+    shown.current = 0;
+    setItems([]);
+    setNextCursor(null);
+    setLoading(true);
     load(null);
+  }, [load]);
+
+  useEffect(() => {
+    load(null); // 바로 위에서 이미 요청했으면 건너뛴다
   }, [load, refreshKey]);
 
   useEffect(() => {
@@ -82,7 +107,6 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
     };
   }, [load]);
 
-  const visible = scaleId ? items.filter((i) => i.scaleId === Number(scaleId)) : items;
   const scaleName = (id: number | null) => {
     if (id === null) return '-';
     const s = scales.find((x) => x.id === id);
@@ -99,6 +123,16 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
               {scales.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} (#{s.id})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="결과">
+            <select value={result} onChange={(e) => setResult(e.target.value as FeedResult | '')} className={FIELD}>
+              <option value="">전체 결과</option>
+              {FEED_RESULTS.map((r) => (
+                <option key={r} value={r}>
+                  {RESULT_LABEL[r]}
                 </option>
               ))}
             </select>
@@ -121,8 +155,8 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
       ) : (
         !(error && items.length === 0) && (
           <Card title="최근 계근 수신">
-            {visible.length === 0 ? (
-              <Empty>{scaleId ? '불러온 목록에 이 계근기의 수신이 없습니다.' : '받은 계근 메시지가 없습니다.'}</Empty>
+            {items.length === 0 ? (
+              <Empty>{scaleId || result ? '조건에 맞는 수신이 없습니다.' : '받은 계근 메시지가 없습니다.'}</Empty>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm" data-testid="feed-table">
@@ -138,38 +172,71 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((f, i) => (
-                      // 중복 수신은 messageId가 같아서 messageId만으로는 key가 겹친다
-                      <tr key={`${f.messageId}-${f.receivedAt}-${i}`} className="border-b border-gray-50 whitespace-nowrap">
-                        <td className="py-2 pr-3 tabular-nums">{formatDateTime(f.receivedAt)}</td>
-                        <td className="py-2 pr-3">
-                          <span className={`px-2 py-0.5 rounded-full border text-xs font-bold ${RESULT_STYLE[f.result] ?? ''}`}>
-                            {RESULT_LABEL[f.result] ?? f.result}
-                          </span>
-                          {f.reason && <span className="ml-2 text-xs text-gray-600">{REASON_LABEL[f.reason] ?? f.reason}</span>}
-                        </td>
-                        <td className="py-2 pr-3 font-semibold">{f.plate ?? '-'}</td>
-                        <td className="py-2 pr-3">{scaleName(f.scaleId)}</td>
-                        <td className="py-2 pr-3 text-right tabular-nums">{formatKg(f.netKg)}</td>
-                        <td className="py-2 pr-3 text-gray-600 tabular-nums">{formatDateTime(f.measuredAt)}</td>
-                        <td className="py-2">
-                          {f.manifestId !== null ? (
-                            <button onClick={() => onOpenManifest(f.manifestId!)} className="underline">
-                              인계서 #{f.manifestId}
-                            </button>
-                          ) : f.pendingId !== null ? (
-                            <button onClick={() => onOpenPending(f.pendingId!)} className="underline">
-                              보류 #{f.pendingId}
-                            </button>
-                          ) : (
-                            '-'
+                    {items.map((f, i) => {
+                      // 여러 건에 매칭 = 비례 배분 (§5b-2). 순중량은 나누기 전 트럭 전체 값이다
+                      const proportional = f.result === 'MATCHED' && f.manifestIds.length > 1;
+                      const open = proportional && openMessageId === f.messageId;
+                      return (
+                        // 중복·늦은 수신은 messageId가 겹칠 수 있다. 매칭 행은 유일하므로 새로 고쳐도 펼친 내역이 유지된다
+                        <Fragment key={f.result === 'MATCHED' ? f.messageId : `${f.messageId}-${f.receivedAt}-${i}`}>
+                          <tr className="border-b border-gray-50 whitespace-nowrap">
+                            <td className="py-2 pr-3 tabular-nums">{formatDateTime(f.receivedAt)}</td>
+                            <td className="py-2 pr-3">
+                              <span className={`px-2 py-0.5 rounded-full border text-xs font-bold ${RESULT_STYLE[f.result] ?? ''}`}>
+                                {RESULT_LABEL[f.result] ?? f.result}
+                              </span>
+                              {proportional && (
+                                <button
+                                  aria-expanded={open}
+                                  onClick={() => setOpenMessageId(open ? null : f.messageId)}
+                                  className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs font-bold bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
+                                >
+                                  비례 배분 {f.manifestIds.length}건
+                                  <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+                                </button>
+                              )}
+                              {f.reason && (
+                                <span className="ml-2 text-xs text-gray-600">{REASON_LABEL[f.reason] ?? f.reason}</span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-3 font-semibold">{f.plate ?? '-'}</td>
+                            <td className="py-2 pr-3">{scaleName(f.scaleId)}</td>
+                            <td className="py-2 pr-3 text-right tabular-nums">
+                              {formatKg(f.netKg)}
+                              {proportional && <span className="block text-xs text-gray-500">트럭 전체</span>}
+                            </td>
+                            <td className="py-2 pr-3 text-gray-600 tabular-nums">{formatDateTime(f.measuredAt)}</td>
+                            <td className="py-2">
+                              {f.manifestIds.length > 0 ? (
+                                <span className="inline-flex gap-2">
+                                  {f.manifestIds.map((id) => (
+                                    <button key={id} onClick={() => onOpenManifest(id)} className="underline">
+                                      인계서 #{id}
+                                    </button>
+                                  ))}
+                                </span>
+                              ) : f.pendingId !== null ? (
+                                <button onClick={() => onOpenPending(f.pendingId!)} className="underline">
+                                  보류 #{f.pendingId}
+                                </button>
+                              ) : (
+                                '-'
+                              )}
+                              {f.result === 'PENDING' && f.manifestIds.length > 0 && (
+                                <span className="ml-1 text-xs text-gray-500">(수동 매칭)</span>
+                              )}
+                            </td>
+                          </tr>
+                          {open && (
+                            <tr>
+                              <td colSpan={7} className="pb-3">
+                                <AllocationDetail manifestIds={f.manifestIds} truckNetKg={f.netKg} />
+                              </td>
+                            </tr>
                           )}
-                          {f.result === 'PENDING' && f.manifestId !== null && (
-                            <span className="ml-1 text-xs text-gray-500">(수동 매칭)</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                        </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -1,17 +1,20 @@
 // 계근 연동 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 weighingApi.ts가 쓴다.
-// 계약(mqtt-api-contract.md §1·§3·§4)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
+// 계약(mqtt-api-contract.md §1·§3·§4·§5b)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
 // 인계서는 W3 목, "차량이 실은 인계서"는 W4 목의 CONFIRMED 배차를 그대로 읽는다.
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import type { ManifestDetail, ManifestErrorCode, ManifestUser } from '../../manifest/types';
 import { loadManifestUser } from '../../manifest/session';
-import { isLateWeighing, toOffsetIso } from '../../manifest/labels';
+import { isWarning, toOffsetIso } from '../../manifest/labels';
 import {
+  MOCK_LATE_MESSAGE_ID,
   MOCK_SCALE_USER,
   MOCK_WEIGHING_STORAGE_KEY,
+  allocateNet,
   mockManifestStore,
   type MockStoredManifest,
 } from '../../manifest/mock/mockServer';
 import { mockDispatchStore } from '../../dispatch/mock/dispatchMock';
+import { sha256Hex } from './sha256';
 import type {
   DiscardRequest,
   FeedItem,
@@ -33,12 +36,13 @@ const SCALES: WeighingScale[] = [
 ];
 
 // ───────────── 저장소 ─────────────
-type StoredFeed = FeedItem & { id: number; processorId: number };
-type StoredPending = Omit<PendingReading, 'candidates'> & { discardMemo: string | null };
+// reading_log 한 줄. 받은 메시지는 중복까지 전부 남는다 (§5b-1)
+type StoredReading = FeedItem & { id: number; processorId: number };
+type StoredPending = Omit<PendingReading, 'candidates'>;
 
 interface WeighingDb {
   seq: number;
-  feed: StoredFeed[];
+  readingLog: StoredReading[];
   pending: StoredPending[];
 }
 
@@ -67,46 +71,56 @@ function saveDb(db: WeighingDb): void {
 // 이미 끝난 수신(매칭·중복·늦음)은 계근기가 입고시킨 인계서에서 뽑아 상세 화면의 이력과 맞춘다.
 // 보류 4종은 메시지를 실제 매칭 규칙(ingest)에 넣어 만든다. 그래야 사유와 원문·배차가 어긋나지 않는다.
 function seed(): WeighingDb {
-  const db: WeighingDb = { seq: 1, feed: [], pending: [] };
-  const push = (processorId: number, item: FeedItem) => db.feed.push({ ...item, id: 0, processorId });
+  const db: WeighingDb = { seq: 1, readingLog: [], pending: [] };
+  const push = (processorId: number, item: FeedItem) => db.readingLog.push({ ...item, id: 0, processorId });
 
-  for (const m of mockManifestStore.load().manifests) {
-    const received = m.history.find((h) => h.to === 'RECEIVED');
-    if (m.weighing?.source !== 'MQTT' || !received) continue;
-    const plate = mockDispatchStore.plates.find((p) => mockDispatchStore.loadedManifestIds(p).includes(m.id)) ?? null;
-    const base = {
-      messageId: `a7b3c2d1-0000-4000-8000-${String(m.id).padStart(12, '0')}`,
-      scaleId: m.weighing.scaleId,
-      plate,
-      netKg: m.weighing.netKg,
-      measuredAt: m.weighing.weighedAt,
-      manifestId: m.id,
-      pendingId: null,
-      reason: null,
-    };
-    push(m.processorId, { ...base, receivedAt: received.at, result: 'MATCHED' });
-    const late = m.history.find(isLateWeighing);
-    if (late) {
-      const messageId = late.memo!.split('messageId ')[1];
-      push(m.processorId, { ...base, messageId, netKg: m.weighing.netKg - 30, receivedAt: late.at, result: 'LATE_IGNORED' });
-    } else {
-      // QoS 1은 같은 메시지가 두 번 올 수 있다
-      const again = toOffsetIso(new Date(new Date(received.at).getTime() + 60_000));
-      push(m.processorId, { ...base, receivedAt: again, result: 'DUPLICATE_IGNORED' });
+  const { manifests } = mockManifestStore.load();
+  for (const plate of mockDispatchStore.plates) {
+    for (const { stopIds } of mockDispatchStore.confirmedOf(plate)) {
+      const rows = rowsOf(manifests, stopIds).filter((m) => m.weighing?.source === 'MQTT');
+      if (rows.length === 0) continue;
+      const [m] = rows;
+      const w = m.weighing!;
+      const receivedAt = m.history.find((h) => h.kind === 'TRANSITION' && h.to === 'RECEIVED')!.at;
+      const base = {
+        messageId: `a7b3c2d1-0000-4000-8000-${String(m.id).padStart(12, '0')}`,
+        scaleId: w.scaleId,
+        plate,
+        netKg: w.truckNetKg,
+        measuredAt: w.weighedAt,
+        manifestIds: rows.map((x) => x.id),
+        pendingId: null,
+        reason: null,
+      };
+      push(m.processorId, { ...base, receivedAt, result: 'MATCHED' });
+      const late = m.history.find(isWarning);
+      if (late) {
+        const netKg = w.truckNetKg! - 30;
+        push(m.processorId, { ...base, messageId: MOCK_LATE_MESSAGE_ID, netKg, receivedAt: late.at, result: 'LATE_IGNORED' });
+      } else {
+        // QoS 1은 같은 메시지가 두 번 올 수 있다
+        const again = toOffsetIso(new Date(new Date(receivedAt).getTime() + 60_000));
+        push(m.processorId, { ...base, receivedAt: again, result: 'DUPLICATE_IGNORED' });
+      }
     }
   }
 
   const at = (min: number) => new Date(Date.now() - min * 60_000);
   ingest(db, 30, reading({ scaleId: 99, plate: '34나5678' }, at(48)), at(48));
   ingest(db, 30, reading({ scaleId: 7, plate: '99허0000' }, at(36)), at(36));
-  ingest(db, 30, reading({ scaleId: 7, plate: '56다9012', grossKg: 15380 }, at(24)), at(24));
+  ingest(db, 30, reading({ scaleId: 7, plate: '78라3456', grossKg: 15380 }, at(24)), at(24));
   ingest(db, 30, reading({ scaleId: 8, plate: '34나5678', grossKg: 14000, tareKg: 15500 }, at(15)), at(15));
-  ingest(db, 30, '{"messageId":"broken","scaleId":7,"plate":"12가34', at(9));
+  ingest(db, 30, brokenPayload(7), at(9));
   ingest(db, 31, reading({ scaleId: 9, plate: '99허0000', grossKg: 14800 }, at(20)), at(20));
 
-  db.feed.sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
-  db.feed.forEach((f) => (f.id = db.seq++));
+  db.readingLog.sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
+  db.readingLog.forEach((f) => (f.id = db.seq++));
   return db;
+}
+
+// 보내다 끊긴 메시지
+function brokenPayload(scaleId: number): string {
+  return `{"messageId":"broken","scaleId":${scaleId},"plate":"12가34`;
 }
 
 interface Reading {
@@ -140,10 +154,10 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 // 앱 구독자가 메시지 하나를 받았을 때의 처리. db를 바꾸고(저장은 호출하는 쪽) 피드 행을 돌려준다.
-function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): StoredFeed {
+function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): StoredReading {
   let body: Record<string, unknown> = {};
   try {
-    body = JSON.parse(raw) as Record<string, unknown>;
+    body = (JSON.parse(raw) ?? {}) as Record<string, unknown>;
   } catch {
     /* 깨진 JSON → 아래에서 INVALID_PAYLOAD */
   }
@@ -151,24 +165,24 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
   const grossKg = num(body.grossKg);
   const tareKg = num(body.tareKg);
   const measuredAt = text(body.measuredAt);
-  const item: StoredFeed = {
+  const item: StoredReading = {
     id: db.seq++,
     processorId,
-    // 원문에서 읽지 못하면 새로 만든다(계약의 message_id는 NULL을 허용하지 않는다)
-    messageId: text(body.messageId) ?? newMessageId(),
+    // 읽지 못하면 원문으로 만든다. 같은 깨진 메시지가 다시 오면 중복으로 걸러진다 (§5b-5)
+    messageId: text(body.messageId) ?? `invalid-${sha256Hex(raw).slice(0, 32)}`,
     scaleId: num(body.scaleId),
     plate: text(body.plate),
     netKg: null,
     measuredAt,
     receivedAt,
     result: 'PENDING',
-    manifestId: null,
+    manifestIds: [],
     pendingId: null,
     reason: null,
   };
-  const done = (patch: Partial<StoredFeed>) => {
+  const done = (patch: Partial<StoredReading>) => {
     const row = { ...item, ...patch };
-    db.feed.push(row);
+    db.readingLog.push(row);
     return row;
   };
 
@@ -185,8 +199,8 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
   if (valid) item.netKg = Math.round((grossKg - tareKg) * 10) / 10;
 
   // 3. 중복
-  const first = db.feed.find((f) => f.messageId === item.messageId);
-  if (first) return done({ result: 'DUPLICATE_IGNORED', manifestId: first.manifestId, pendingId: first.pendingId });
+  const first = db.readingLog.find((f) => f.messageId === item.messageId);
+  if (first) return done({ result: 'DUPLICATE_IGNORED', manifestIds: first.manifestIds, pendingId: first.pendingId });
 
   const hold = (reason: PendingReason) => {
     const id = db.pending.reduce((max, p) => Math.max(max, p.id + 1), PENDING_ID_BASE);
@@ -205,40 +219,83 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
       resolvedManifestId: null,
       resolvedBy: null,
       resolvedAt: null,
+      memo: null,
       createdAt: receivedAt,
-      discardMemo: null,
     });
     return done({ pendingId: id, reason });
   };
 
-  // 5. 값 오류 → 1. 계근기 → 2. 차량이 실은 운반 중 인계서
+  // 5. 값 오류 → 1. 계근기 → 2~4. 차량이 실은 인계서
   if (!valid) return hold('INVALID_PAYLOAD');
   if (!SCALES.some((s) => s.id === item.scaleId && s.processorId === processorId)) return hold('UNKNOWN_SCALE');
   const mdb = mockManifestStore.load();
-  const loaded = loadedOn(mdb.manifests, item.plate!, processorId);
-  const candidates = loaded.filter((m) => m.status === 'IN_TRANSIT');
-  if (candidates.length > 1) return hold('MULTIPLE_CANDIDATES');
-  if (candidates.length === 1) {
-    const [m] = candidates;
-    mockManifestStore.receiveByScale(
-      m,
-      { grossKg: grossKg!, tareKg: tareKg!, weighedAt: measuredAt!, scaleId: item.scaleId },
-      MOCK_SCALE_USER,
+  const { outcome, targets } = classify(mdb.manifests, item.plate!, processorId, measuredAt!);
+  if (outcome === 'NO_CANDIDATE' || outcome === 'MULTIPLE_CANDIDATES') return hold(outcome);
+  if (outcome === 'LATE_IGNORED') {
+    targets.forEach((m) => mockManifestStore.addLateWarning(m, item.messageId));
+  } else {
+    const weighing = { grossKg: grossKg!, tareKg: tareKg!, weighedAt: measuredAt!, scaleId: item.scaleId };
+    const shares = allocateNet(item.netKg!, targets.map((m) => m.declaredKg));
+    targets.forEach((m, i) =>
+      mockManifestStore.receiveByScale(
+        m,
+        outcome === 'PROPORTIONAL' ? { ...weighing, shareKg: shares[i] } : weighing,
+        MOCK_SCALE_USER,
+      ),
     );
-    mockManifestStore.save(mdb);
-    return done({ result: 'MATCHED', manifestId: m.id });
   }
-  // 4. 늦음: 실은 것 중 이미 입고된 인계서가 있으면 가장 최근 것에 경고만 남긴다
-  const [received] = loaded.filter((m) => m.weighing).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  if (!received) return hold('NO_CANDIDATE');
-  mockManifestStore.addLateWarning(received, item.messageId);
   mockManifestStore.save(mdb);
-  return done({ result: 'LATE_IGNORED', manifestId: received.id });
+  return done({
+    result: outcome === 'LATE_IGNORED' ? 'LATE_IGNORED' : 'MATCHED',
+    manifestIds: targets.map((m) => m.id),
+  });
 }
 
-function loadedOn(manifests: MockStoredManifest[], plate: string, processorId: number): MockStoredManifest[] {
-  const ids = mockDispatchStore.loadedManifestIds(plate);
-  return manifests.filter((m) => ids.includes(m.id) && m.processorId === processorId);
+type Outcome = 'SINGLE' | 'PROPORTIONAL' | 'LATE_IGNORED' | 'NO_CANDIDATE' | 'MULTIPLE_CANDIDATES';
+
+// 차량이 실은 인계서로 결과를 정한다 (§5b-2·3). targets는 정지점 순서다.
+function classify(
+  manifests: MockStoredManifest[],
+  plate: string,
+  processorId: number,
+  measuredAt: string,
+): { outcome: Outcome; targets: MockStoredManifest[] } {
+  const day = kstDate(measuredAt);
+  const loads = mockDispatchStore.confirmedOf(plate).map(({ date, stopIds }) => ({
+    date,
+    rows: rowsOf(manifests, stopIds).filter((m) => m.processorId === processorId && m.status !== 'CANCELLED'),
+  }));
+  const sameDay = loads.filter((l) => l.date === day);
+
+  // 한 번 단 무게는 한 배차의 것이다. 계근한 날의 배차를 먼저 보고, 없으면 최근 배차부터 본다.
+  for (const { rows } of [...sameDay, ...loads]) {
+    const targets = rows.filter((m) => m.status === 'IN_TRANSIT');
+    if (targets.length > 0) return { outcome: targets.length === 1 ? 'SINGLE' : 'PROPORTIONAL', targets };
+  }
+
+  const received = sameDay.flatMap((l) => l.rows);
+  if (received.length > 0 && received.every((m) => ['RECEIVED', 'PROCESSED', 'REJECTED'].includes(m.status)))
+    return { outcome: 'LATE_IGNORED', targets: received };
+
+  // 배차 없이 직접 배정된 인계서는 운반 회사까지만 안다. 여러 건이면 사람이 고른다.
+  const transporterId = mockDispatchStore.transporterIdOf(plate);
+  const dispatched = mockDispatchStore.dispatchedIds();
+  const loose = manifests.filter(
+    (m) =>
+      m.status === 'IN_TRANSIT' &&
+      m.processorId === processorId &&
+      m.transporterId === transporterId &&
+      !dispatched.has(m.id),
+  );
+  return { outcome: loose.length > 1 ? 'MULTIPLE_CANDIDATES' : 'NO_CANDIDATE', targets: [] };
+}
+
+function rowsOf(manifests: MockStoredManifest[], ids: number[]): MockStoredManifest[] {
+  return ids.flatMap((id) => manifests.find((m) => m.id === id) ?? []);
+}
+
+function kstDate(iso: string): string {
+  return new Date(new Date(iso).getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 }
 
 // ───────────── 오류·지연·권한 ─────────────
@@ -323,7 +380,12 @@ export const weighingMock = {
   listFeed(params: ListFeedParams): Promise<FeedPage> {
     return delay(() => {
       requireProcessorId(params.processorId);
-      const rows = loadDb().feed.filter((f) => f.processorId === params.processorId);
+      const rows = loadDb().readingLog.filter(
+        (f) =>
+          f.processorId === params.processorId &&
+          (params.scaleId === undefined || f.scaleId === params.scaleId) &&
+          (params.result === undefined || f.result === params.result),
+      );
       const { page, nextCursor } = paginate(rows, params.cursor, params.size);
       return { items: page.map(({ id: _id, processorId: _p, ...item }) => item), nextCursor };
     });
@@ -333,7 +395,10 @@ export const weighingMock = {
     return delay(() => {
       requireProcessorId(params.processorId);
       const rows = loadDb().pending.filter(
-        (p) => p.processorId === params.processorId && p.status === (params.status ?? 'PENDING'),
+        (p) =>
+          p.processorId === params.processorId &&
+          p.status === (params.status ?? 'PENDING') &&
+          (params.reason === undefined || p.reason === params.reason),
       );
       const { page, nextCursor } = paginate(rows, params.cursor, params.size);
       const candidates = mockManifestStore
@@ -341,7 +406,7 @@ export const weighingMock = {
         .manifests.filter((m) => m.processorId === params.processorId && m.status === 'IN_TRANSIT')
         .sort((a, b) => a.id - b.id)
         .map(mockManifestStore.toSummary);
-      return { items: page.map(({ discardMemo: _m, ...p }) => ({ ...p, candidates })), nextCursor };
+      return { items: page.map((p) => ({ ...p, candidates })), nextCursor };
     });
   },
 
@@ -382,7 +447,7 @@ export const weighingMock = {
       close(row, 'RESOLVED', user.id);
       row.resolvedManifestId = m.id;
       // 피드의 결과는 받을 때 값(PENDING)을 그대로 두고, 이어진 인계서만 채운다
-      db.feed.filter((f) => f.pendingId === row.id).forEach((f) => (f.manifestId = m.id));
+      db.readingLog.filter((f) => f.pendingId === row.id).forEach((f) => (f.manifestIds = [m.id]));
       saveDb(db);
       return mockManifestStore.toDetail(m, user);
     });
@@ -395,7 +460,7 @@ export const weighingMock = {
       if (!body.memo?.trim()) fail(400, 'INVALID_INPUT', '폐기 사유(memo)를 입력하세요.');
       requirePending(row);
       close(row, 'DISCARDED', user.id);
-      row.discardMemo = body.memo.trim();
+      row.memo = body.memo.trim();
       saveDb(db);
     });
   },
@@ -406,55 +471,7 @@ export const weighingMock = {
     const db = loadDb();
     const now = new Date();
     const scaleId = SCALES.find((s) => s.processorId === processorId)?.id ?? 0;
-    const { manifests } = mockManifestStore.load();
-    const plateWhere = (ok: (inTransit: number, weighed: number) => boolean) =>
-      mockDispatchStore.plates.find((p) => {
-        const loaded = loadedOn(manifests, p, processorId);
-        return ok(loaded.filter((m) => m.status === 'IN_TRANSIT').length, loaded.filter((m) => m.weighing).length);
-      });
-
-    let raw: string | null = null;
-    switch (kind) {
-      case 'MATCHED': {
-        const plate = plateWhere((n) => n === 1);
-        if (plate) raw = reading({ scaleId, plate }, now);
-        break;
-      }
-      case 'MULTIPLE_CANDIDATES': {
-        const plate = plateWhere((n) => n > 1);
-        if (plate) raw = reading({ scaleId, plate }, now);
-        break;
-      }
-      case 'LATE_IGNORED': {
-        const plate = plateWhere((n, weighed) => n === 0 && weighed > 0);
-        if (plate) raw = reading({ scaleId, plate }, new Date(now.getTime() - 40 * 60_000));
-        break;
-      }
-      case 'NO_CANDIDATE':
-        raw = reading({ scaleId, plate: '99허0000' }, now);
-        break;
-      case 'UNKNOWN_SCALE':
-        raw = reading({ scaleId: 99 }, now);
-        break;
-      case 'INVALID_PAYLOAD':
-        raw = reading({ scaleId, grossKg: 14000, tareKg: 15200 }, now);
-        break;
-      case 'DUPLICATE_IGNORED': {
-        const last = db.feed.filter((f) => f.processorId === processorId && f.netKg !== null).pop();
-        if (last)
-          raw = reading(
-            {
-              messageId: last.messageId,
-              scaleId: last.scaleId!,
-              plate: last.plate!,
-              grossKg: 14000 + last.netKg!,
-              measuredAt: last.measuredAt!,
-            },
-            now,
-          );
-        break;
-      }
-    }
+    const raw = simulatedPayload(db, processorId, scaleId, kind, now);
     if (raw === null) return null;
     const { id: _id, processorId: _p, ...item } = ingest(db, processorId, raw, now);
     saveDb(db);
@@ -467,6 +484,7 @@ export const weighingMock = {
     const row = db.pending.find((p) => p.id === id);
     if (!row || row.status !== 'PENDING') return;
     close(row, 'DISCARDED', 4);
+    row.memo = '다른 사용자가 먼저 폐기';
     saveDb(db);
   },
 
@@ -476,4 +494,44 @@ export const weighingMock = {
   },
 };
 
-export type SimulateKind = 'MATCHED' | PendingReason | 'DUPLICATE_IGNORED' | 'LATE_IGNORED';
+export type SimulateKind = Outcome | PendingReason | 'BROKEN_JSON' | 'DUPLICATE_IGNORED';
+
+function simulatedPayload(
+  db: WeighingDb,
+  processorId: number,
+  scaleId: number,
+  kind: SimulateKind,
+  now: Date,
+): string | null {
+  switch (kind) {
+    case 'UNKNOWN_SCALE':
+      return reading({ scaleId: 99 }, now);
+    case 'INVALID_PAYLOAD':
+      return reading({ scaleId, grossKg: 14000, tareKg: 15200 }, now);
+    case 'BROKEN_JSON':
+      return brokenPayload(scaleId); // 원문이 늘 같아서 두 번째부터는 중복으로 걸러진다 (§5b-5)
+    case 'NO_CANDIDATE':
+      return reading({ scaleId, plate: '99허0000' }, now);
+    case 'DUPLICATE_IGNORED': {
+      const last = db.readingLog.filter((f) => f.processorId === processorId && f.netKg !== null).pop();
+      if (!last) return null;
+      const { messageId, plate, measuredAt } = last;
+      const grossKg = 14000 + last.netKg!;
+      return reading({ messageId, scaleId: last.scaleId!, plate: plate!, grossKg, measuredAt: measuredAt! }, now);
+    }
+    default: {
+      // 이 결과가 나오는 차량과 계근 시각을 찾는다. 늦은 계근은 지난 배차 날짜의 시각이어야 한다.
+      const { manifests } = mockManifestStore.load();
+      for (const plate of mockDispatchStore.plates) {
+        const past = mockDispatchStore.confirmedOf(plate).map((d) => new Date(`${d.date}T15:00:00+09:00`));
+        for (const at of [now, ...past.filter((d) => d < now)]) {
+          const { outcome, targets } = classify(manifests, plate, processorId, toOffsetIso(at));
+          if (outcome !== kind) continue;
+          const netKg = targets.length === 0 ? 1200 : targets.reduce((sum, m) => sum + m.declaredKg, 0) + 70;
+          return reading({ scaleId, plate, grossKg: 14000 + netKg }, at);
+        }
+      }
+      return null;
+    }
+  }
+}

@@ -7,8 +7,9 @@ import {
   formatDateTime,
   formatKg,
   formatPickupDate,
+  formatShare,
   formatWindow,
-  isLateWeighing,
+  isWarning,
 } from '../labels';
 import { USE_MOCK, getManifest, listCompanies, transitionManifest, weighManifest } from '../manifestApi';
 import { MOCK_MISSING_MANIFEST_ID, mockServer } from '../mock/mockServer';
@@ -125,9 +126,10 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
     );
   }
 
-  const lateCount = detail.history.filter(isLateWeighing).length;
-  // 현재 상태를 만든 행. 늦은 계근 경고는 상태를 바꾸지 않으므로 뺀다
-  const currentIndex = detail.history.reduce((last, h, i) => (isLateWeighing(h) ? last : i), -1);
+  const warningCount = detail.history.filter(isWarning).length;
+  // 현재 상태를 만든 행. 경고는 상태를 바꾸지 않으므로 뺀다
+  const currentIndex = detail.history.reduce((last, h, i) => (isWarning(h) ? last : i), -1);
+  const proportional = detail.weighing?.allocation === 'PROPORTIONAL';
   const hasActions = detail.allowedTransitions.length > 0 || detail.canWeigh;
 
   return (
@@ -282,12 +284,31 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
           <Scale className="w-5 h-5 text-teal-600" />
           계근 정보
           {detail.weighing && <SourceBadge source={detail.weighing.source} />}
+          {proportional && (
+            <span className="px-2 py-0.5 rounded-full border text-xs font-bold bg-indigo-50 text-indigo-700 border-indigo-200">
+              비례 배분
+            </span>
+          )}
         </h3>
+        {detail.weighing && proportional && (
+          <div
+            data-testid="allocation"
+            className="mb-4 rounded-xl bg-indigo-50 border border-indigo-200 px-4 py-3 text-sm text-indigo-900 space-y-1"
+          >
+            <p className="font-bold tabular-nums">
+              트럭 전체 순중량 {formatKg(detail.weighing.truckNetKg)} → 이 인계서 몫 {formatKg(detail.weighing.netKg)}
+              {detail.weighing.truckNetKg ? ` (${formatShare(detail.weighing.netKg, detail.weighing.truckNetKg)})` : ''}
+            </p>
+            <p className="text-xs">
+              여러 인계서를 실은 트럭을 한 번 달고, 순중량을 신고량 비율로 나눴습니다. 총중량과 공차중량은 트럭 전체의 값입니다.
+            </p>
+          </div>
+        )}
         {detail.weighing ? (
           <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
-            <Field label="총중량 (gross)" value={formatKg(detail.weighing.grossKg)} />
-            <Field label="공차중량 (tare)" value={formatKg(detail.weighing.tareKg)} />
-            <Field label="순중량 (net)" value={formatKg(detail.weighing.netKg)} strong />
+            <Field label={proportional ? '트럭 총중량 (gross)' : '총중량 (gross)'} value={formatKg(detail.weighing.grossKg)} />
+            <Field label={proportional ? '트럭 공차중량 (tare)' : '공차중량 (tare)'} value={formatKg(detail.weighing.tareKg)} />
+            <Field label={proportional ? '배분된 순중량 (net)' : '순중량 (net)'} value={formatKg(detail.weighing.netKg)} strong />
             <Field label="계근 시각" value={formatDateTime(detail.weighing.weighedAt)} />
             <Field label="출처" value={detail.weighing.source === 'MQTT' ? '계근기(MQTT)' : '수기 입력'} />
             <Field label="계근기" value={detail.weighing.scaleId === null ? '-' : `#${detail.weighing.scaleId}`} />
@@ -301,10 +322,10 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
         ) : (
           <p className="text-sm text-gray-400">아직 계근 전입니다.</p>
         )}
-        {lateCount > 0 && (
+        {warningCount > 0 && (
           <p className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-            입고 뒤에 늦게 온 계근 {lateCount}건을 무시했습니다. 위 무게는 바뀌지 않았습니다.
+            계근 경고가 {warningCount}건 있습니다. 위 무게와 상태는 바뀌지 않았습니다. 내용은 아래 이력에 있습니다.
           </p>
         )}
       </section>
@@ -317,13 +338,13 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
         </h3>
         <ol className="relative border-l-2 border-gray-100 ml-2 space-y-5">
           {detail.history.map((h, i) =>
-            isLateWeighing(h) ? (
-              <li key={`${h.at}-${i}`} className="ml-5" data-testid="late-weighing">
+            isWarning(h) ? (
+              <li key={`${h.at}-${i}`} className="ml-5" data-testid="history-warning">
                 <span className="absolute -left-[7px] w-3 h-3 rounded-full ring-4 ring-white bg-amber-400" />
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                   <p className="text-sm font-bold text-amber-800 flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4" />
-                    늦은 계근 경고 · 상태 변화 없음
+                    경고 · 상태 변화 없음
                   </p>
                   <p className="text-xs text-amber-800 mt-1">
                     {formatDateTime(h.at)} · {h.actor.name}
