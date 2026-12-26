@@ -5,7 +5,7 @@ import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Card, Empty, FIELD, Field, SECONDARY, Spinner } from '../../settlement/components/shared';
 import { listFeed, listScales } from '../weighingApi';
 import { FEED_RESULTS, type FeedItem, type FeedResult, type WeighingScale } from '../types';
-import { REASON_LABEL, RESULT_LABEL, RESULT_STYLE, describeWeighingError } from '../labels';
+import { REASON_LABEL, RESULT_LABEL, RESULT_STYLE, STATUS_LABEL, STATUS_STYLE, describeWeighingError } from '../labels';
 import { AllocationDetail } from './AllocationDetail';
 
 const PAGE_SIZE = 20;
@@ -186,6 +186,14 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                               <span className={`px-2 py-0.5 rounded-full border text-xs font-bold ${RESULT_STYLE[f.result] ?? ''}`}>
                                 {RESULT_LABEL[f.result] ?? f.result}
                               </span>
+                              {f.pendingStatus && (
+                                <span
+                                  data-testid="pending-status"
+                                  className={`ml-2 px-2 py-0.5 rounded-full border text-xs font-bold ${STATUS_STYLE[f.pendingStatus] ?? ''}`}
+                                >
+                                  {STATUS_LABEL[f.pendingStatus] ?? f.pendingStatus}
+                                </span>
+                              )}
                               {proportional && (
                                 <button
                                   aria-expanded={open}

@@ -1,5 +1,5 @@
 // 계근 연동 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 weighingApi.ts가 쓴다.
-// 계약(mqtt-api-contract.md §1·§3·§4·§5b·§5c)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
+// 계약(mqtt-api-contract.md §1·§3·§4·§5b·§5c·§5d)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
 // 인계서는 W3 목, "차량이 실은 인계서"는 W4 목의 CONFIRMED 배차를 그대로 읽는다.
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import type { IdName, ManifestDetail, ManifestErrorCode, ManifestUser } from '../../manifest/types';
@@ -38,7 +38,8 @@ const SCALES: WeighingScale[] = [
 
 // ───────────── 저장소 ─────────────
 // reading_log 한 줄. 받은 메시지는 중복까지 전부 남는다 (§5b-1)
-type StoredReading = FeedItem & { id: number; processorId: number };
+// pendingStatus는 저장하지 않고 응답을 만들 때 보류 표에서 읽는다 (toFeedItem)
+type StoredReading = Omit<FeedItem, 'pendingStatus'> & { id: number; processorId: number };
 type StoredPending = Omit<PendingReading, 'candidates'>;
 
 interface WeighingDb {
@@ -73,7 +74,8 @@ function saveDb(db: WeighingDb): void {
 // 보류 4종은 메시지를 실제 매칭 규칙(ingest)에 넣어 만든다. 그래야 사유와 원문·배차가 어긋나지 않는다.
 function seed(): WeighingDb {
   const db: WeighingDb = { seq: 1, readingLog: [], pending: [] };
-  const push = (processorId: number, item: FeedItem) => db.readingLog.push({ ...item, id: 0, processorId });
+  const push = (processorId: number, item: Omit<StoredReading, 'id' | 'processorId'>) =>
+    db.readingLog.push({ ...item, id: 0, processorId });
 
   const { manifests } = mockManifestStore.load();
   for (const plate of mockDispatchStore.plates) {
@@ -219,7 +221,7 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
       reason,
       rawPayload: raw,
       status: 'PENDING',
-      resolvedManifestId: null,
+      resolvedManifestIds: [],
       resolvedBy: null,
       resolvedAt: null,
       memo: null,
@@ -262,6 +264,12 @@ function receiveAll(
 
 function allocationsOf(rows: MockStoredManifest[]): FeedAllocation[] {
   return rows.map((m) => ({ manifestId: m.id, netKg: m.weighing!.netKg }));
+}
+
+// 보류로 받은 행에만 지금의 처리 상태를 붙인다. 보류 건의 중복 행은 pendingId가 있어도 보류가 아니므로 null이다 (§5d-3)
+function toFeedItem(db: WeighingDb, { id: _id, processorId: _p, ...item }: StoredReading): FeedItem {
+  const pending = item.result === 'PENDING' ? db.pending.find((p) => p.id === item.pendingId) : undefined;
+  return { ...item, pendingStatus: pending?.status ?? null };
 }
 
 type Outcome = 'SINGLE' | 'PROPORTIONAL' | 'LATE_IGNORED' | 'NO_CANDIDATE' | 'MULTIPLE_CANDIDATES';
@@ -386,14 +394,15 @@ export const weighingMock = {
   listFeed(params: ListFeedParams): Promise<FeedPage> {
     return delay(() => {
       requireProcessorId(params.processorId);
-      const rows = loadDb().readingLog.filter(
+      const db = loadDb();
+      const rows = db.readingLog.filter(
         (f) =>
           f.processorId === params.processorId &&
           (params.scaleId === undefined || f.scaleId === params.scaleId) &&
           (params.result === undefined || f.result === params.result),
       );
       const { page, nextCursor } = paginate(rows, params.cursor, params.size);
-      return { items: page.map(({ id: _id, processorId: _p, ...item }) => item), nextCursor };
+      return { items: page.map((f) => toFeedItem(db, f)), nextCursor };
     });
   },
 
@@ -459,8 +468,8 @@ export const weighingMock = {
       );
       mockManifestStore.save(mdb);
       close(row, 'RESOLVED', user.id);
-      row.resolvedManifestId = ids[0]; // 열이 하나뿐이라 여러 건이면 첫 건만 남긴다 (계약에 없음)
-      // 피드의 결과는 받을 때 값(PENDING)을 그대로 두고, 이어진 인계서만 채운다
+      row.resolvedManifestIds = [...ids];
+      // 피드의 결과는 받을 때 값(PENDING)을 그대로 두고, 이어진 인계서와 몫만 채운다 (§5d-3)
       const log = db.readingLog.find((f) => f.pendingId === row.id && f.result === 'PENDING');
       if (log) Object.assign(log, { manifestIds: ids, allocations: allocationsOf(targets) });
       saveDb(db);
@@ -488,9 +497,9 @@ export const weighingMock = {
     const scaleId = SCALES.find((s) => s.processorId === processorId)?.id ?? 0;
     const raw = simulatedPayload(db, processorId, scaleId, kind, now);
     if (raw === null) return null;
-    const { id: _id, processorId: _p, ...item } = ingest(db, processorId, raw, now);
+    const row = ingest(db, processorId, raw, now);
     saveDb(db);
-    return item;
+    return toFeedItem(db, row);
   },
 
   // 다른 사용자가 먼저 폐기한 것처럼 만든다 → 이 화면의 매칭·폐기가 409 ALREADY_RESOLVED.

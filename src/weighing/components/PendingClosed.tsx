@@ -23,7 +23,7 @@ interface PendingClosedProps {
 
 // 이미 매칭했거나 폐기한 보류 행: 처리 결과만 보여 준다
 export function PendingClosed({ pending, onOpenManifest }: PendingClosedProps) {
-  const { resolvedManifestId } = pending;
+  const { resolvedManifestIds } = pending;
   return (
     <div className="bg-gray-50 rounded-2xl p-4 mb-3 space-y-4 text-sm text-gray-700">
       <p>
@@ -31,13 +31,16 @@ export function PendingClosed({ pending, onOpenManifest }: PendingClosedProps) {
         {pending.resolvedBy !== null && ` · 사용자 #${pending.resolvedBy}`}
       </p>
       {pending.status === 'DISCARDED' && <p>폐기 사유: {pending.memo ?? '기록 없음'}</p>}
-      {resolvedManifestId !== null && (
+      {resolvedManifestIds.length > 0 && (
         <div>
-          <button onClick={() => onOpenManifest(resolvedManifestId)} className="underline">
-            인계서 #{resolvedManifestId} 보기
-          </button>
-          {/* 응답에는 인계서 번호가 하나뿐이라 여러 건이었는지 알 수 없다 */}
-          <p className="text-xs text-gray-500 mt-1">여러 건에 나눠 매칭했다면 전체 내역은 계근 수신 현황에서 볼 수 있습니다.</p>
+          <p className="font-medium mb-1">매칭한 인계서 {resolvedManifestIds.length}건</p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {resolvedManifestIds.map((id) => (
+              <button key={id} onClick={() => onOpenManifest(id)} className="underline whitespace-nowrap">
+                인계서 #{id} 보기
+              </button>
+            ))}
+          </div>
         </div>
       )}
       <RawMessage pending={pending} />

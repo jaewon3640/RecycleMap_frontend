@@ -36,6 +36,7 @@ export interface FeedItem {
   manifestIds: number[]; // §5b-1. MATCHED인데 2건 이상이면 비례 배분된 것(§5b-2)
   allocations: FeedAllocation[]; // §5c-9. 계근이 기록된 인계서와 그 몫. SINGLE이면 1개
   pendingId: number | null;
+  pendingStatus: PendingStatus | null; // §5d-3. 보류로 받은 행의 지금 처리 상태. 보류가 아니면 null
   reason: PendingReason | null;
 }
 
@@ -72,7 +73,7 @@ export interface PendingReading {
   reason: PendingReason;
   rawPayload: string;
   status: PendingStatus;
-  resolvedManifestId: number | null; // 한 건만 담는다. 여러 건에 매칭했을 때의 값은 계약에 없다
+  resolvedManifestIds: number[]; // §5d-1. 매칭한 인계서 전부
   resolvedBy: number | null;
   resolvedAt: string | null;
   memo: string | null; // 폐기 사유 (§5b-4)

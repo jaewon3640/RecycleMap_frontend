@@ -32,7 +32,7 @@ export async function listFeed(params: ListFeedParams): Promise<FeedPage> {
       size: params.size,
     },
   });
-  // 매칭되지 않은 행의 allocations가 []인지 null인지는 계약에 없어서 []로 맞춘다
+  // 매칭되지 않은 행의 allocations는 []다 (§5d-2). 빠져 있어도 화면이 깨지지 않게 맞춘다
   const items = (data.items ?? []).map((f) => ({ ...f, allocations: f.allocations ?? [] }));
   return { items, nextCursor: data.nextCursor ?? null };
 }
@@ -48,7 +48,9 @@ export async function listPendingReadings(params: ListPendingParams): Promise<Pe
       size: params.size,
     },
   });
-  return { items: data.items ?? [], nextCursor: data.nextCursor ?? null };
+  // 매칭하지 않은 행의 resolvedManifestIds가 []인지 null인지는 계약에 없어서 []로 맞춘다
+  const items = (data.items ?? []).map((p) => ({ ...p, resolvedManifestIds: p.resolvedManifestIds ?? [] }));
+  return { items, nextCursor: data.nextCursor ?? null };
 }
 
 export async function resolvePending(id: number, body: ResolveRequest): Promise<ManifestDetail[]> {

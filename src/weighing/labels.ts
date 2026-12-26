@@ -22,6 +22,12 @@ export const STATUS_LABEL: Record<PendingStatus, string> = {
   DISCARDED: '폐기',
 };
 
+export const STATUS_STYLE: Record<PendingStatus, string> = {
+  PENDING: 'bg-white text-amber-800 border-amber-200',
+  RESOLVED: 'bg-teal-50 text-teal-700 border-teal-200',
+  DISCARDED: 'bg-gray-100 text-gray-600 border-gray-200',
+};
+
 export const REASON_LABEL: Record<PendingReason, string> = {
   UNKNOWN_SCALE: '모르는 계근기',
   NO_CANDIDATE: '맞는 인계서 없음',
