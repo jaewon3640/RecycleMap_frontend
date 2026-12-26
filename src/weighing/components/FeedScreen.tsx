@@ -4,7 +4,7 @@ import { formatDateTime, formatKg } from '../../manifest/labels';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Card, Empty, FIELD, Field, SECONDARY, Spinner } from '../../settlement/components/shared';
 import { listFeed, listScales } from '../weighingApi';
-import { FEED_RESULTS, type FeedItem, type FeedResult, type WeighingScale } from '../types';
+import { FEED_RESULTS, type FeedItem, type FeedResult, type PendingStatus, type WeighingScale } from '../types';
 import { REASON_LABEL, RESULT_LABEL, RESULT_STYLE, STATUS_LABEL, STATUS_STYLE, describeWeighingError } from '../labels';
 import { AllocationDetail } from './AllocationDetail';
 
@@ -16,7 +16,7 @@ interface FeedScreenProps {
   processorId: number;
   refreshKey: number;
   onOpenManifest: (id: number) => void;
-  onOpenPending: (id: number) => void;
+  onOpenPending: (id: number, status: PendingStatus) => void;
 }
 
 // 계근 수신 현황: 10초마다, 그리고 창으로 돌아올 때 새로 고친다 (계약 §5)
@@ -216,7 +216,7 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                             </td>
                             <td className="py-2 pr-3 text-gray-600 tabular-nums">{formatDateTime(f.measuredAt)}</td>
                             <td className="py-2">
-                              {f.manifestIds.length > 0 ? (
+                              {f.manifestIds.length > 0 && (
                                 <span className="inline-flex gap-2">
                                   {f.manifestIds.map((id) => (
                                     <button key={id} onClick={() => onOpenManifest(id)} className="underline">
@@ -224,16 +224,20 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                                     </button>
                                   ))}
                                 </span>
-                              ) : f.pendingId !== null ? (
-                                <button onClick={() => onOpenPending(f.pendingId!)} className="underline">
-                                  보류 #{f.pendingId}
-                                </button>
-                              ) : (
-                                '-'
                               )}
                               {f.result === 'PENDING' && f.manifestIds.length > 0 && (
-                                <span className="ml-1 text-xs text-gray-500">(수동 매칭)</span>
+                                <span className="ml-1 mr-2 text-xs text-gray-500">(수동 매칭)</span>
                               )}
+                              {/* 매칭 완료 건도 보류 큐에서 처리 결과를 볼 수 있게 인계서 옆에 함께 둔다 */}
+                              {f.pendingId !== null && (f.result === 'PENDING' || f.manifestIds.length === 0) && (
+                                <button
+                                  onClick={() => onOpenPending(f.pendingId!, f.pendingStatus ?? 'PENDING')}
+                                  className="underline"
+                                >
+                                  보류 #{f.pendingId}
+                                </button>
+                              )}
+                              {f.manifestIds.length === 0 && f.pendingId === null && '-'}
                             </td>
                           </tr>
                           {open && (

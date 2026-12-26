@@ -19,6 +19,8 @@ export interface PendingDone {
 interface PendingScreenProps {
   processorId: number;
   refreshKey: number;
+  status: PendingStatus;
+  onStatusChange: (status: PendingStatus) => void;
   openId?: number;
   onOpenChange: (id: number | undefined) => void;
   onOpenManifest: (id: number) => void;
@@ -26,9 +28,16 @@ interface PendingScreenProps {
 
 // 보류 큐: 행을 펼쳐 원문과 후보를 보고 매칭하거나 폐기한다.
 // 입력 중인 폼이 사라지지 않도록 자동 새로 고침은 하지 않는다.
-export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, onOpenManifest }: PendingScreenProps) {
+export function PendingScreen({
+  processorId,
+  refreshKey,
+  status,
+  onStatusChange,
+  openId,
+  onOpenChange,
+  onOpenManifest,
+}: PendingScreenProps) {
   const [reason, setReason] = useState<PendingReason | ''>('');
-  const [status, setStatus] = useState<PendingStatus>('PENDING');
   const [items, setItems] = useState<PendingReading[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -36,6 +45,8 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<PendingDone | null>(null);
   const requestSeq = useRef(0);
+  const openRow = useRef<HTMLLIElement>(null);
+  const scrollToId = useRef(openId); // 링크로 열린 건. 목록에 나타나면 한 번만 그 행으로 스크롤한다
 
   const load = useCallback(
     async (cursor: string | null) => {
@@ -83,12 +94,24 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
   };
 
   const openMissing = !loading && !error && openId !== undefined && !items.some((p) => p.id === openId);
+  // 최신순(id 내림차순)이라 아직 더 옛 건이면 다음 쪽에 있을 수 있다. 찾거나 지나칠 때까지 이어서 받는다
+  const seeking = openMissing && nextCursor !== null && items.length > 0 && items[items.length - 1].id > openId;
+
+  useEffect(() => {
+    if (seeking && !busy) load(nextCursor);
+  }, [seeking, busy, nextCursor, load]);
+
+  useEffect(() => {
+    if (scrollToId.current === undefined || scrollToId.current !== openId || !openRow.current) return;
+    openRow.current.scrollIntoView({ block: 'start' });
+    scrollToId.current = undefined;
+  }, [items, loading, openId]);
 
   return (
     <>
       <div>
         <Field label="처리 상태">
-          <select value={status} onChange={(e) => setStatus(e.target.value as PendingStatus)} className={FIELD}>
+          <select value={status} onChange={(e) => onStatusChange(e.target.value as PendingStatus)} className={FIELD}>
             {(Object.keys(STATUS_LABEL) as PendingStatus[]).map((s) => (
               <option key={s} value={s}>
                 {STATUS_LABEL[s]}
@@ -138,7 +161,7 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
       )}
       <ErrorNotice error={error} describe={describeWeighingError} />
 
-      {openMissing && (
+      {openMissing && !seeking && (
         <p className="text-sm text-gray-600">
           보류 #{openId} 건은 지금 보이는 목록에 없습니다. 이미 처리됐으면 처리 상태를 바꿔 보세요.
         </p>
@@ -154,11 +177,12 @@ export function PendingScreen({ processorId, refreshKey, openId, onOpenChange, o
               {items.map((p) => {
                 const open = p.id === openId;
                 return (
-                  <li key={p.id}>
+                  <li key={p.id} ref={open ? openRow : undefined} className="scroll-mt-24">
                     <button
                       aria-expanded={open}
                       onClick={() => {
                         setDone(null);
+                        scrollToId.current = undefined;
                         onOpenChange(open ? undefined : p.id);
                       }}
                       className="w-full py-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-left text-sm hover:bg-gray-50"

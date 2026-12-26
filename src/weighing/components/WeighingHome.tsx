@@ -1,5 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Company, ManifestUser } from '../../manifest/types';
+import type { PendingStatus } from '../types';
 import { USE_MOCK, listCompanies } from '../../manifest/manifestApi';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Card, Empty, FIELD, Field } from '../../settlement/components/shared';
@@ -13,6 +14,7 @@ export type WeighingTab = 'feed' | 'pending';
 export interface WeighingSelection {
   tab?: WeighingTab;
   processorId?: number; // ADMIN만
+  pendingStatus?: PendingStatus; // 보류 큐의 처리 상태 필터
   openPendingId?: number; // 보류 큐에서 펼친 행
 }
 
@@ -69,7 +71,11 @@ export function WeighingHome({ user, selection, onSelectionChange, onOpenManifes
             <select
               value={processorId ?? ''}
               onChange={(e) =>
-                update({ processorId: e.target.value ? Number(e.target.value) : undefined, openPendingId: undefined })
+                update({
+                  processorId: e.target.value ? Number(e.target.value) : undefined,
+                  pendingStatus: undefined,
+                  openPendingId: undefined,
+                })
               }
               className={FIELD}
             >
@@ -99,13 +105,15 @@ export function WeighingHome({ user, selection, onSelectionChange, onOpenManifes
               processorId={processorId}
               refreshKey={mockEpoch}
               onOpenManifest={onOpenManifest}
-              onOpenPending={(id) => update({ tab: 'pending', openPendingId: id })}
+              onOpenPending={(id, status) => update({ tab: 'pending', pendingStatus: status, openPendingId: id })}
             />
           ) : (
             <PendingScreen
               key={processorId}
               processorId={processorId}
               refreshKey={mockEpoch}
+              status={selection.pendingStatus ?? 'PENDING'}
+              onStatusChange={(status) => update({ pendingStatus: status })}
               openId={selection.openPendingId}
               onOpenChange={(id) => update({ openPendingId: id })}
               onOpenManifest={onOpenManifest}
