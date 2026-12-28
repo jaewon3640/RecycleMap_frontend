@@ -29,7 +29,7 @@ export interface FeedItem {
   messageId: string;
   scaleId: number | null;
   plate: string | null;
-  netKg: number | null; // 트럭 전체 순중량 (비례 배분해도 나누기 전 값)
+  netKg: number | null; // 계근기가 보낸 트럭 전체 순중량. 수동 매칭에서 고친 무게는 allocations에만 있다
   measuredAt: string | null;
   receivedAt: string;
   result: FeedResult;

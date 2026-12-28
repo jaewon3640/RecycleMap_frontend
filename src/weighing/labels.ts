@@ -1,6 +1,11 @@
 import { getApiError } from '../api';
 import { describeError, type ErrorView } from '../manifest/components/ErrorNotice';
-import type { FeedResult, PendingReason, PendingStatus } from './types';
+import type { FeedAllocation, FeedResult, PendingReason, PendingStatus } from './types';
+
+// 몫의 합 = 인계서에 기록된 트럭 순중량. 수동 매칭에서 무게를 고치면 피드의 netKg(받은 값)와 다르다
+export function sumAllocatedKg(allocations: FeedAllocation[]): number {
+  return Math.round(allocations.reduce((sum, a) => sum + a.netKg, 0) * 10) / 10;
+}
 
 export const RESULT_LABEL: Record<FeedResult, string> = {
   MATCHED: '매칭됨',

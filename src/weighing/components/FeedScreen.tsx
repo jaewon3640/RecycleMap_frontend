@@ -5,7 +5,7 @@ import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Card, Empty, FIELD, Field, SECONDARY, Spinner } from '../../settlement/components/shared';
 import { listFeed, listScales } from '../weighingApi';
 import { FEED_RESULTS, type FeedItem, type FeedResult, type PendingStatus, type WeighingScale } from '../types';
-import { REASON_LABEL, RESULT_LABEL, RESULT_STYLE, STATUS_LABEL, STATUS_STYLE, describeWeighingError } from '../labels';
+import { REASON_LABEL, RESULT_LABEL, RESULT_STYLE, STATUS_LABEL, STATUS_STYLE, describeWeighingError, sumAllocatedKg } from '../labels';
 import { AllocationDetail } from './AllocationDetail';
 
 const PAGE_SIZE = 20;
@@ -173,9 +173,11 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                   </thead>
                   <tbody>
                     {items.map((f, i) => {
-                      // 몫이 여러 개 = 비례 배분 (§5b-2, 수동 매칭은 §5c-7). 순중량은 나누기 전 트럭 전체 값이다
+                      // 몫이 여러 개 = 비례 배분 (§5b-2, 수동 매칭은 §5c-7)
                       const first = f.result === 'MATCHED' || f.result === 'PENDING'; // 처음 받은 행
                       const proportional = first && f.allocations.length > 1;
+                      // 매칭된 행은 인계서에 기록된 무게(몫의 합), 아니면 계근기가 보낸 값
+                      const netKg = f.allocations.length > 0 ? sumAllocatedKg(f.allocations) : f.netKg;
                       const open = proportional && openMessageId === f.messageId;
                       return (
                         // 중복 행은 messageId가 겹친다. 매칭·보류 행은 유일하므로 새로 고쳐도 펼친 내역이 유지된다
@@ -211,8 +213,8 @@ export function FeedScreen({ processorId, refreshKey, onOpenManifest, onOpenPend
                             <td className="py-2 pr-3 font-semibold">{f.plate ?? '-'}</td>
                             <td className="py-2 pr-3">{scaleName(f.scaleId)}</td>
                             <td className="py-2 pr-3 text-right tabular-nums">
-                              {formatKg(f.netKg)}
-                              {proportional && f.netKg !== null && <span className="block text-xs text-gray-500">트럭 전체</span>}
+                              {formatKg(netKg)}
+                              {proportional && <span className="block text-xs text-gray-500">트럭 전체</span>}
                             </td>
                             <td className="py-2 pr-3 text-gray-600 tabular-nums">{formatDateTime(f.measuredAt)}</td>
                             <td className="py-2">
