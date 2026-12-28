@@ -777,8 +777,11 @@ export const mockServer = {
     return delay(() => WASTE_TYPES);
   },
 
-  listCompanies(role: CompanyRole): Promise<Company[]> {
-    return delay(() => COMPANIES.filter((c) => c.role === role));
+  // role이 없으면 서버처럼 전체를 이름순으로 준다
+  listCompanies(role?: CompanyRole): Promise<Company[]> {
+    return delay(() =>
+      role ? COMPANIES.filter((c) => c.role === role) : [...COMPANIES].sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    );
   },
 
   // ── 화면 확인용 도구 (실제 API 아님) ──

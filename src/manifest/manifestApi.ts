@@ -70,7 +70,8 @@ export async function listWasteTypes(): Promise<WasteType[]> {
   return data ?? [];
 }
 
-export async function listCompanies(role: Extract<CompanyRole, 'PROCESSOR' | 'TRANSPORTER'>): Promise<Company[]> {
+// role을 생략하면 전체 회사(이름순)
+export async function listCompanies(role?: Extract<CompanyRole, 'PROCESSOR' | 'TRANSPORTER'>): Promise<Company[]> {
   if (USE_MOCK) return mockServer.listCompanies(role);
   const { data } = await api.get<Company[]>('/api/companies', { params: { role } });
   return data ?? [];
