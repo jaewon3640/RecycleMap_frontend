@@ -51,6 +51,7 @@ interface StoredLedger {
   period: string;
   memo: string | null;
   createdAt: string;
+  unitPrice?: number; // CHARGE 행에만. 클레임 조정액을 정산 때의 단가로 계산한다(응답에는 넣지 않음)
 }
 
 interface SettlementDb {
@@ -194,6 +195,7 @@ function settle(db: SettlementDb, period: string, at: string): Omit<RunResult, '
         period,
         memo: null,
         createdAt: at,
+        ...(type === 'CHARGE' ? { unitPrice: prices[i]! } : {}),
       }),
     );
   }
@@ -218,7 +220,7 @@ function closingBalanceOf(db: SettlementDb, companyId: number, period: string): 
     .reduce((s, l) => s + l.amount, 0);
 }
 
-// ───────────── 시드: 단가, 지난 4개월 정산, 일부 지급·입금 ─────────────
+// ───────────── 시드: 단가, 지난 9개월 정산, 일부 지급·입금 ─────────────
 function seed(): SettlementDb {
   const now = currentPeriod();
   const old = `${shiftPeriod(now, -12)}-01`;
@@ -259,8 +261,9 @@ function seed(): SettlementDb {
   });
 
   // 지난달까지는 다음 달 1일에 정산하고, 그다음 날 일부를 주고받은 것으로 둔다. 이번 달은 아직 정산 전.
-  const settledRatio: Record<number, number> = { 4: 1, 3: 1, 2: 0.6, 1: 0 };
-  for (const back of [4, 3, 2, 1]) {
+  const settledRatio: Record<number, number> = { 2: 0.6, 1: 0 }; // 그보다 앞은 전액
+  for (const back of [9, 8, 7, 6, 5, 4, 3, 2, 1]) {
+    const ratio = settledRatio[back] ?? 1;
     const period = shiftPeriod(now, -back);
     const next = shiftPeriod(period, 1);
     // 오늘이 1일 이른 시각이어도 미래 시각이 되지 않게 한다
@@ -270,8 +273,8 @@ function seed(): SettlementDb {
     const sums = new Map<number, number>();
     db.ledger.filter((l) => l.period === period).forEach((l) => sums.set(l.companyId, (sums.get(l.companyId) ?? 0) + l.amount));
     sums.forEach((sum, companyId) => {
-      const amount = Math.round((-sum * settledRatio[back]) / 1000) * 1000;
-      const capped = settledRatio[back] === 1 ? -sum : amount;
+      const amount = Math.round((-sum * ratio) / 1000) * 1000;
+      const capped = ratio === 1 ? -sum : amount;
       if (capped === 0) return;
       append(db, {
         companyId,
@@ -310,7 +313,7 @@ function isRunning(db: SettlementDb, period: string): boolean {
 }
 
 function toEntry(l: StoredLedger): LedgerEntry {
-  const { companyId, ...rest } = l;
+  const { companyId, unitPrice: _unitPrice, ...rest } = l;
   return { ...rest, company: companyRef(companyId) };
 }
 
@@ -413,6 +416,25 @@ function moveMoney(kind: 'payments' | 'receipts', period: string, body: MoneyReq
     },
   );
 }
+
+// ───────────── 클레임 목(src/discrepancy/mock)이 쓰는 저장소 접근 ─────────────
+export const mockSettlementStore = {
+  // 인계서의 정산(CHARGE 원장). 정산 전이면 null
+  chargeOf(manifestId: number): { period: string; unitPrice: number } | null {
+    const row = loadDb().ledger.find((l) => l.manifestId === manifestId && l.type === 'CHARGE');
+    return row?.unitPrice === undefined ? null : { period: row.period, unitPrice: row.unitPrice };
+  },
+  // 클레임 수락의 조정 원장. 조정 API와 같은 멱등 기록을 써서 같은 키로는 한 번만 만든다
+  adjustOnce(key: string, body: AdjustmentRequest, at: string): number {
+    const db = loadDb();
+    const before = db.idempotency[key];
+    if (before) return before.response.ledgerIds[0];
+    const id = append(db, { ...body, type: 'ADJUST', manifestId: null, createdAt: at });
+    db.idempotency[key] = { hash: `/api/settlements/adjustments ${JSON.stringify(body)}`, response: { ledgerIds: [id] } };
+    saveDb(db);
+    return id;
+  },
+};
 
 // ───────────── API 흉내 ─────────────
 export const settlementMock = {

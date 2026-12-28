@@ -4,8 +4,6 @@ import api from "./api";
 import { Login } from "./components/Login";
 import { Signup } from "./components/Signup";
 import { Logo } from "./components/Logo";
-// 관리자 피드백 목록(feedbacks/admin)
-import { AdminDashboard } from "./components/AdminDashboard";
 // 전자인계서(W3) 화면
 import { ManifestLayout } from "./manifest/components/ManifestLayout";
 import { ManifestList, ROLE_HOME, type StatusFilter } from "./manifest/components/ManifestList";
@@ -20,20 +18,23 @@ import { WeighingHome, type WeighingSelection } from "./weighing/components/Weig
 // 정산(W5) 화면. recharts가 커서 정산을 열 때만 내려받는다.
 import type { SettlementSelection } from "./settlement/components/SettlementHome";
 const SettlementHome = lazy(() => import("./settlement/components/SettlementHome"));
+// 계근 대사·SPC·클레임(W6) 화면. 관리도가 recharts를 써서 같은 이유로 나눈다.
+import type { DiscrepancySelection } from "./discrepancy/components/DiscrepancyHome";
+const DiscrepancyHome = lazy(() => import("./discrepancy/components/DiscrepancyHome"));
 
 export type ViewType =
   | "login"
   | "signup"
   | "b2b-only" // user 없는(시민) 로그인 응답 안내
-  | "admin-dashboard"
   | "manifest-list" // 전자인계서: 역할별 첫 화면(목록)
   | "manifest-request" // 배출자 수거 요청
   | "manifest-detail" // 인계서 상세
   | "dispatch-board" // 배차 보드 (관리자·운반자)
   | "weighing" // 계근 수신 현황·보류 큐 (처리자·관리자)
-  | "settlement"; // 정산 (관리자: 전체 메뉴, 다른 역할: 원장·잔액)
+  | "settlement" // 정산 (관리자: 전체 메뉴, 다른 역할: 원장·잔액)
+  | "discrepancy"; // 계근 대사·SPC·클레임 (관리자), 내 불일치·클레임 (배출자)
 
-type DetailBack = "manifest-list" | "dispatch-board" | "settlement" | "weighing";
+type DetailBack = "manifest-list" | "dispatch-board" | "settlement" | "weighing" | "discrepancy";
 
 function getInitialView(): ViewType {
   if (!localStorage.getItem('accessToken')) return 'login';
@@ -51,7 +52,7 @@ function App() {
   );
   const [selectedManifestId, setSelectedManifestId] = useState<number | null>(null);
   const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
-  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산, 계근 수신)
+  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산, 계근 수신, 계근 대사)
   const [detailBack, setDetailBack] = useState<DetailBack>("manifest-list");
   // 배차 보드에서 고른 날짜·처리 회사(다른 화면에 갔다 와도 유지, 계정이 바뀌면 초기화)
   const [boardSelection, setBoardSelection] = useState<BoardSelection>({});
@@ -59,6 +60,8 @@ function App() {
   const [settlementSelection, setSettlementSelection] = useState<SettlementSelection>({});
   // 계근 수신에서 고른 메뉴·처리 회사(위와 같은 규칙)
   const [weighingSelection, setWeighingSelection] = useState<WeighingSelection>({});
+  // 계근 대사·클레임에서 고른 메뉴·필터(위와 같은 규칙)
+  const [discrepancySelection, setDiscrepancySelection] = useState<DiscrepancySelection>({});
   const openManifest = (id: number, from: DetailBack) => {
     setSelectedManifestId(id);
     setDetailBack(from);
@@ -72,6 +75,7 @@ function App() {
     setBoardSelection({});
     setSettlementSelection({});
     setWeighingSelection({});
+    setDiscrepancySelection({});
     setManifestEpoch((n) => n + 1);
     setCurrentView("manifest-list");
   };
@@ -131,9 +135,9 @@ function App() {
           title={ROLE_HOME[manifestUser.role].title}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
-          onOpenFeedbacks={() => setCurrentView("admin-dashboard")}
         >
           <ManifestList
             user={manifestUser}
@@ -153,6 +157,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
         >
@@ -171,6 +176,7 @@ function App() {
           onBack={() => setCurrentView(detailBack)}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
         >
@@ -187,6 +193,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
         >
@@ -208,6 +215,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
         >
           <WeighingHome
@@ -228,6 +236,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenWeighing={() => setCurrentView("weighing")}
         >
           <Suspense fallback={<p className="text-sm text-gray-500 text-center py-16">정산 화면을 불러오는 중...</p>}>
@@ -236,6 +245,29 @@ function App() {
               selection={settlementSelection}
               onSelectionChange={setSettlementSelection}
               onOpenManifest={(id) => openManifest(id, "settlement")}
+            />
+          </Suspense>
+        </ManifestLayout>
+      )}
+
+      {manifestUser && currentView === "discrepancy" && (
+        <ManifestLayout
+          key={`discrepancy-${manifestEpoch}`}
+          user={manifestUser}
+          title={manifestUser.role === "ADMIN" ? "계근 대사" : "불일치·클레임"}
+          wide
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+          onOpenSettlement={() => setCurrentView("settlement")}
+          onOpenWeighing={() => setCurrentView("weighing")}
+        >
+          <Suspense fallback={<p className="text-sm text-gray-500 text-center py-16">계근 대사 화면을 불러오는 중...</p>}>
+            <DiscrepancyHome
+              user={manifestUser}
+              selection={discrepancySelection}
+              onSelectionChange={setDiscrepancySelection}
+              onOpenManifest={(id) => openManifest(id, "discrepancy")}
             />
           </Suspense>
         </ManifestLayout>
@@ -265,14 +297,6 @@ function App() {
             </button>
           </div>
         </div>
-      )}
-
-      {/* 관리자 피드백 목록 */}
-      {currentView === "admin-dashboard" && (
-        <AdminDashboard
-          initialTab="feedbacks"
-          onBack={() => setCurrentView(manifestUser ? "manifest-list" : "login")}
-        />
       )}
     </div>
   );

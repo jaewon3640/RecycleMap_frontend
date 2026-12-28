@@ -123,7 +123,7 @@ interface MockDb {
   manifests: StoredManifest[];
 }
 
-const STORAGE_KEY = 'mockManifestDb.v6'; // v6: 이력 kind, 계근 비례 배분(allocation·truckNetKg)
+const STORAGE_KEY = 'mockManifestDb.v7'; // v7: 계근 대사용 과거 이력(#5~40)과 이상치
 const LATENCY_MS = 250;
 
 // 계근기 시스템 사용자 (mqtt-api-contract.md §1-2, 로그인 불가)
@@ -326,6 +326,7 @@ function seed(): MockDb {
 
 // W5 정산 확인용: 지난 4개월과 이번 달에 처리 완료된 인계서(#41~). 원장·월별 추이를 만들 재료다.
 // 값은 순번으로만 정해서 다시 시드해도 같다. 이번 달 건은 1일과 지금 사이에 고르게 둔다.
+// W6 SPC 확인용: 그 앞 5개월(#5~40)은 OO제조와 △△화학의 기준 구간을 채운다. 기준은 처음 20건이다.
 function seedProcessed(): StoredManifest[] {
   const EMITTERS = [10, 11, 10, 12, 14, 10, 17, 23];
   const KG = [1200, 2400, 900, 1800, 3100, 1500, 2700];
@@ -334,6 +335,79 @@ function seedProcessed(): StoredManifest[] {
   const kstNow = new Date(now + KST);
   const monthStart = (back: number) => Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth() - back, 1) - KST;
   const rows: StoredManifest[] = [];
+  const add = (
+    id: number,
+    s: { emitterId: number; transporterId: number; processorId: number; wasteTypeId: number; declaredKg: number; netKg: number; processedAt: number },
+  ) => {
+    const path: ManifestStatus[] = ['REQUESTED', 'ASSIGNED', 'IN_TRANSIT', 'RECEIVED', 'PROCESSED'];
+    const byProcessor = s.processorId === 30 ? 3 : 97;
+    const actors = [s.emitterId === 10 ? 1 : 99, 4, s.transporterId === 20 ? 2 : 98, byProcessor, byProcessor];
+    const history: HistoryEntry[] = path.map((to, k) => ({
+      kind: 'TRANSITION',
+      from: k === 0 ? null : path[k - 1],
+      to,
+      actor: actorOf(actors[k]),
+      at: toOffsetIso(new Date(s.processedAt - (path.length - 1 - k) * 3 * 3_600_000)),
+      memo: null,
+    }));
+    rows.push({
+      id,
+      status: 'PROCESSED',
+      wasteTypeId: s.wasteTypeId,
+      emitterId: s.emitterId,
+      transporterId: s.transporterId,
+      processorId: s.processorId,
+      declaredKg: s.declaredKg,
+      memo: null,
+      pickupDate: null,
+      windowOpen: null,
+      windowClose: null,
+      serviceMinutes: null,
+      version: 4,
+      createdAt: history[0].at,
+      updatedAt: history[4].at,
+      weighing: {
+        grossKg: round1(14000 + s.netKg),
+        tareKg: 14000,
+        netKg: s.netKg,
+        weighedAt: history[3].at,
+        source: 'MANUAL',
+        scaleId: null,
+        allocation: 'SINGLE',
+        truckNetKg: s.netKg,
+      },
+      history,
+    });
+  };
+
+  // 앞 5개월: 두 회사가 번갈아 가며 평소 오차(±5%)로 신고한다
+  const NOISE = [0.034, -0.032, 0.043, -0.011, -0.049, 0.031, 0.005, -0.038, 0.05, -0.02, 0.014];
+  for (let i = 0; i < 36; i++) {
+    const back = 9 - Math.floor(i / 8);
+    const from = monthStart(back);
+    const declaredKg = KG[i % KG.length];
+    add(5 + i, {
+      emitterId: i % 2 === 0 ? 10 : 11,
+      transporterId: i % 3 === 2 ? 21 : 20,
+      processorId: i % 4 === 3 ? 31 : 30,
+      wasteTypeId: (i % 4) + 1,
+      declaredKg,
+      netKg: round1(declaredKg * (1 + NOISE[i % NOISE.length])),
+      processedAt: from + ((monthStart(back - 1) - from) * ((i % 8) + 1)) / 9,
+    });
+  }
+
+  // W6 이상치. 순번 n → 신고량 대비 계근 비율
+  const OUTLIER: Record<number, number> = {
+    19: 1.12, // 가람정밀: 기준 건수가 모자라 허용오차로만 잡힌다
+    35: 0.86, // 가람정밀
+    41: 1.34, // △△화학: 관리한계 이탈(위)
+    49: 0.78, // △△화학: 관리한계 이탈(아래), 이번 달
+    37: 1.105, // OO제조: 연속 쏠림이면서 허용오차도 넘는 건
+  };
+  // OO제조는 석 달 전부터 신고량을 약 8% 적게 적는다 → 허용오차 10%로는 안 잡히고 연속 쏠림으로 잡힌다
+  const biasedRatio = (n: number) => 1.075 + (n % 4) * 0.004;
+
   let n = 0;
   for (let back = 4; back >= 0; back--) {
     const from = monthStart(back);
@@ -344,52 +418,18 @@ function seedProcessed(): StoredManifest[] {
       const transporterId = n % 3 === 2 ? 21 : 20;
       const processorId = n % 4 === 3 ? 31 : 30;
       const declaredKg = KG[n % KG.length];
-      const netKg = round1(declaredKg * (0.93 + (n % 5) * 0.03) + (n % 7) * 0.3);
+      const usual = emitterId === 10 && back <= 3 ? biasedRatio(n) : 0.93 + (n % 5) * 0.03;
+      const netKg = round1(declaredKg * (OUTLIER[n] ?? usual) + (n % 7) * 0.3);
       const processedAt = from + ((until - from) * (i + 1)) / (count + 1);
-      const path: ManifestStatus[] = ['REQUESTED', 'ASSIGNED', 'IN_TRANSIT', 'RECEIVED', 'PROCESSED'];
-      const actors = [
-        emitterId === 10 ? 1 : 99,
-        4,
-        transporterId === 20 ? 2 : 98,
-        processorId === 30 ? 3 : 97,
-        processorId === 30 ? 3 : 97,
-      ];
-      const history: HistoryEntry[] = path.map((to, k) => ({
-        kind: 'TRANSITION',
-        from: k === 0 ? null : path[k - 1],
-        to,
-        actor: actorOf(actors[k]),
-        at: toOffsetIso(new Date(processedAt - (path.length - 1 - k) * 3 * 3_600_000)),
-        memo: null,
-      }));
-      rows.push({
-        id: 41 + n,
-        status: 'PROCESSED',
-        // 폐지(5)는 이번 달에만 넣는다 → 정산 목에서 처리 단가가 없어 skipped로 나온다
-        wasteTypeId: back === 0 && i === 3 ? 5 : (n % 4) + 1,
+      add(41 + n, {
         emitterId,
         transporterId,
         processorId,
+        // 폐지(5)는 이번 달에만 넣는다 → 정산 목에서 처리 단가가 없어 skipped로 나온다
+        wasteTypeId: back === 0 && i === 3 ? 5 : (n % 4) + 1,
         declaredKg,
-        memo: null,
-        pickupDate: null,
-        windowOpen: null,
-        windowClose: null,
-        serviceMinutes: null,
-        version: 4,
-        createdAt: history[0].at,
-        updatedAt: history[4].at,
-        weighing: {
-          grossKg: round1(14000 + netKg),
-          tareKg: 14000,
-          netKg,
-          weighedAt: history[3].at,
-          source: 'MANUAL',
-          scaleId: null,
-          allocation: 'SINGLE',
-          truckNetKg: netKg,
-        },
-        history,
+        netKg,
+        processedAt,
       });
     }
   }
@@ -416,8 +456,10 @@ function saveDb(db: MockDb): void {
 
 // 배차 목(src/dispatch/mock)도 같은 초기화 버튼으로 지운다. 인계서 상태와 배차가 어긋나지 않게 함께 지운다.
 export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v4';
+// 계근 대사·클레임 목(src/discrepancy/mock)의 저장소. 불일치가 인계서의 계근에서 나오므로 함께 지운다.
+export const MOCK_DISCREPANCY_STORAGE_KEY = 'mockDiscrepancyDb.v1';
 // 정산 목(src/settlement/mock)의 저장소. 원장이 인계서에서 나오므로 함께 지운다.
-export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v1';
+export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v2';
 // 계근 수신 목(src/weighing/mock)의 저장소. 수신 피드가 인계서의 계근을 가리키므로 함께 지운다.
 export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v5'; // v5: 중복 행의 manifestIds는 빈 배열
 
@@ -438,6 +480,7 @@ function findPlanned(manifestId: number) {
 export function resetMockDb(): void {
   sessionStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(MOCK_DISPATCH_STORAGE_KEY);
+  sessionStorage.removeItem(MOCK_DISCREPANCY_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_SETTLEMENT_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_WEIGHING_STORAGE_KEY);
 }
