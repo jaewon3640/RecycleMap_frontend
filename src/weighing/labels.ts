@@ -36,7 +36,7 @@ export const REASON_LABEL: Record<PendingReason, string> = {
 };
 
 export const REASON_HINT: Record<PendingReason, string> = {
-  UNKNOWN_SCALE: '이 처리 회사에 등록되지 않은 계근기 번호입니다.',
+  UNKNOWN_SCALE: '이 처리 회사에 등록되지 않은 계근기이거나, 원문의 계근기 번호가 보낸 계근기와 다릅니다.',
   NO_CANDIDATE: '계근한 날 이 차량의 확정 배차에서 운반 중인 인계서를 찾지 못했습니다.',
   MULTIPLE_CANDIDATES: '배차 없이 이 차량과 엮인 운반 중 인계서가 여러 건이라 하나를 정하지 못했습니다.',
   INVALID_PAYLOAD: '무게나 필수값이 잘못되었습니다. 원문을 보고 무게를 직접 입력하세요.',
@@ -67,6 +67,15 @@ export function describeWeighingError(err: unknown): ErrorView {
         message: '운반 중이 아니거나 처리 회사가 다른 인계서가 있습니다. 다시 불러온 뒤 후보에서 고르세요.',
         needsReload: true,
       };
+    case 'INVALID_INPUT': {
+      // 서버 문구에는 필드 이름이 그대로 나온다. 입력 칸의 이름으로 바꿔 보여 준다
+      const view = describeError(err);
+      const message = view.message
+        .replace(/grossKg 는/g, '총중량은')
+        .replace(/tareKg 는/g, '공차중량은')
+        .replace(/grossKg ?/g, '총중량');
+      return { ...view, message };
+    }
   }
   if (code === 'PENDING_READING_NOT_FOUND' || status === 404) {
     return {

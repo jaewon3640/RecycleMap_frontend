@@ -1,5 +1,5 @@
 // 계근 연동 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 weighingApi.ts가 쓴다.
-// 계약(mqtt-api-contract.md §1·§3·§4·§5b·§5c·§5d)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
+// 계약(mqtt-api-contract.md §1·§3·§4·§5b~§5e)의 매칭 규칙, 권한, 오류 응답을 흉내 낸다.
 // 인계서는 W3 목, "차량이 실은 인계서"는 W4 목의 CONFIRMED 배차를 그대로 읽는다.
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import type { IdName, ManifestDetail, ManifestErrorCode, ManifestUser } from '../../manifest/types';
@@ -104,7 +104,7 @@ function seed(): WeighingDb {
       } else {
         // QoS 1은 같은 메시지가 두 번 올 수 있다
         const again = toOffsetIso(new Date(new Date(receivedAt).getTime() + 60_000));
-        push(m.processorId, { ...base, receivedAt: again, result: 'DUPLICATE_IGNORED' });
+        push(m.processorId, { ...base, receivedAt: again, result: 'DUPLICATE_IGNORED', manifestIds: [] });
       }
     }
   }
@@ -114,7 +114,7 @@ function seed(): WeighingDb {
   ingest(db, 30, reading({ scaleId: 7, plate: '99허0000' }, at(36)), at(36));
   ingest(db, 30, reading({ scaleId: 7, plate: '78라3456', grossKg: 15380 }, at(24)), at(24));
   ingest(db, 30, reading({ scaleId: 8, plate: '34나5678', grossKg: 14000, tareKg: 15500 }, at(15)), at(15));
-  ingest(db, 30, brokenPayload(7), at(9));
+  ingest(db, 30, brokenPayload(7), at(9), 7);
   ingest(db, 31, reading({ scaleId: 9, plate: '99허0000', grossKg: 14800 }, at(20)), at(20));
 
   db.readingLog.sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
@@ -156,9 +156,23 @@ function newMessageId(): string {
 // ───────────── 매칭 규칙 (§1) ─────────────
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+// 반올림하지 않고 저장할 수 있는 무게: 소수 1자리, 정수부 9자리까지 (§5e-1)
+const storableKg = (v: number) => Number(v.toFixed(1)) === v && Math.abs(v) < 1e9;
+const kg = (v: unknown) => {
+  const n = num(v);
+  return n !== null && storableKg(n) ? n : null;
+};
+// offset이 있는 시각만 받는다
+const time = (v: unknown) => {
+  const t = text(v);
+  return t !== null && /(Z|[+-]\d\d:\d\d)$/.test(t) && !Number.isNaN(new Date(t).getTime()) ? t : null;
+};
+const MAX_MESSAGE_ID = 64;
+const MAX_MEMO = 500;
 
 // 앱 구독자가 메시지 하나를 받았을 때의 처리. db를 바꾸고(저장은 호출하는 쪽) 피드 행을 돌려준다.
-function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): StoredReading {
+// topicScaleId: 토픽(scale/{processorId}/{scaleId}/reading)의 계근기 번호. 본문을 읽지 못한 메시지에만 쓴다.
+function ingest(db: WeighingDb, processorId: number, raw: string, now: Date, topicScaleId?: number): StoredReading {
   let body: Record<string, unknown> = {};
   try {
     body = (JSON.parse(raw) ?? {}) as Record<string, unknown>;
@@ -166,15 +180,18 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
     /* 깨진 JSON → 아래에서 INVALID_PAYLOAD */
   }
   const receivedAt = toOffsetIso(now);
-  const grossKg = num(body.grossKg);
-  const tareKg = num(body.tareKg);
-  const measuredAt = text(body.measuredAt);
+  const grossKg = kg(body.grossKg);
+  const tareKg = kg(body.tareKg);
+  const measuredAt = time(body.measuredAt);
+  const messageId = text(body.messageId);
+  const usableId = messageId !== null && messageId.length <= MAX_MESSAGE_ID ? messageId : null;
+  const bodyScaleId = num(body.scaleId);
   const item: StoredReading = {
     id: db.seq++,
     processorId,
     // 읽지 못하면 원문으로 만든다. 같은 깨진 메시지가 다시 오면 중복으로 걸러진다 (§5b-5)
-    messageId: text(body.messageId) ?? `invalid-${sha256Hex(raw).slice(0, 32)}`,
-    scaleId: num(body.scaleId),
+    messageId: usableId ?? `invalid-${sha256Hex(raw).slice(0, 32)}`,
+    scaleId: bodyScaleId ?? topicScaleId ?? null, // 본문을 못 읽으면 토픽의 번호
     plate: text(body.plate),
     netKg: null,
     measuredAt,
@@ -192,20 +209,19 @@ function ingest(db: WeighingDb, processorId: number, raw: string, now: Date): St
   };
 
   const valid =
-    text(body.messageId) !== null &&
-    item.scaleId !== null &&
+    usableId !== null &&
+    bodyScaleId !== null &&
     item.plate !== null &&
     measuredAt !== null &&
-    !Number.isNaN(new Date(measuredAt).getTime()) &&
     grossKg !== null &&
     tareKg !== null &&
     tareKg >= 0 &&
     grossKg >= tareKg;
   if (valid) item.netKg = Math.round((grossKg - tareKg) * 10) / 10;
 
-  // 3. 중복
+  // 3. 중복. 실제 백엔드처럼 처음 메시지의 인계서는 붙이지 않고, 보류 건이면 그 번호만 남긴다
   const first = db.readingLog.find((f) => f.messageId === item.messageId);
-  if (first) return done({ result: 'DUPLICATE_IGNORED', manifestIds: first.manifestIds, pendingId: first.pendingId });
+  if (first) return done({ result: 'DUPLICATE_IGNORED', pendingId: first.pendingId });
 
   const hold = (reason: PendingReason) => {
     const id = db.pending.reduce((max, p) => Math.max(max, p.id + 1), PENDING_ID_BASE);
@@ -421,7 +437,8 @@ export const weighingMock = {
         .manifests.filter((m) => m.processorId === params.processorId && m.status === 'IN_TRANSIT')
         .sort((a, b) => a.id - b.id)
         .map(mockManifestStore.toSummary);
-      return { items: page.map((p) => ({ ...p, candidates })), nextCursor };
+      // 후보는 아직 고를 수 있는 건에만 붙는다 (§5e-2)
+      return { items: page.map((p) => ({ ...p, candidates: p.status === 'PENDING' ? candidates : [] })), nextCursor };
     });
   },
 
@@ -442,6 +459,7 @@ export const weighingMock = {
       const tareKg = body.tareKg ?? row.tareKg;
       if (grossKg === null || tareKg === null) fail(400, 'INVALID_INPUT', '총중량과 공차중량을 입력하세요.');
       if (grossKg < 0 || tareKg < 0) fail(400, 'INVALID_INPUT', '무게는 음수일 수 없습니다.');
+      if (!storableKg(grossKg) || !storableKg(tareKg)) fail(400, 'INVALID_INPUT', '무게는 소수 1자리까지 입력하세요.');
       if (tareKg > grossKg) fail(400, 'INVALID_INPUT', '공차중량(tare)이 총중량(gross)보다 클 수 없습니다.');
       requirePending(row);
       // 모두 검사한 뒤에 기록한다. 한 건이라도 안 되면 아무것도 바꾸지 않는다
@@ -454,17 +472,16 @@ export const weighingMock = {
       }
 
       const ownScale = SCALES.some((s) => s.id === row.scaleId && s.processorId === row.processorId);
-      const measured = row.measuredAt !== null && !Number.isNaN(new Date(row.measuredAt).getTime());
       receiveAll(
         targets,
         {
           grossKg,
           tareKg,
-          weighedAt: measured ? row.measuredAt! : toOffsetIso(new Date()),
+          weighedAt: row.measuredAt ?? row.createdAt, // 시각을 못 읽었으면 받은 시각
           scaleId: ownScale ? row.scaleId : null, // 모르는 계근기는 가리킬 행이 없다
         },
         { id: user.id, name: user.name },
-        `MQTT 계근 수동 매칭 (보류 #${row.id})`,
+        `MQTT 보류 #${row.id} 수동 매칭`,
       );
       mockManifestStore.save(mdb);
       close(row, 'RESOLVED', user.id);
@@ -482,6 +499,7 @@ export const weighingMock = {
       const db = loadDb();
       const { row, user } = pendingFor(db, id);
       if (!body.memo?.trim()) fail(400, 'INVALID_INPUT', '폐기 사유(memo)를 입력하세요.');
+      if (body.memo.length > MAX_MEMO) fail(400, 'INVALID_INPUT', `폐기 사유는 ${MAX_MEMO}자 이하입니다.`);
       requirePending(row);
       close(row, 'DISCARDED', user.id);
       row.memo = body.memo.trim();
@@ -497,7 +515,7 @@ export const weighingMock = {
     const scaleId = SCALES.find((s) => s.processorId === processorId)?.id ?? 0;
     const raw = simulatedPayload(db, processorId, scaleId, kind, now);
     if (raw === null) return null;
-    const row = ingest(db, processorId, raw, now);
+    const row = ingest(db, processorId, raw, now, kind === 'BROKEN_JSON' ? scaleId : undefined);
     saveDb(db);
     return toFeedItem(db, row);
   },

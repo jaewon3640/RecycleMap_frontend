@@ -33,6 +33,7 @@ export interface FeedItem {
   measuredAt: string | null;
   receivedAt: string;
   result: FeedResult;
+  // LATE_IGNORED는 경고를 남긴 인계서(allocations는 []), DUPLICATE_IGNORED는 [] (§5e-2, 백엔드 016942c)
   manifestIds: number[]; // §5b-1. MATCHED인데 2건 이상이면 비례 배분된 것(§5b-2)
   allocations: FeedAllocation[]; // §5c-9. 계근이 기록된 인계서와 그 몫. SINGLE이면 1개
   pendingId: number | null;
@@ -78,7 +79,7 @@ export interface PendingReading {
   resolvedAt: string | null;
   memo: string | null; // 폐기 사유 (§5b-4)
   createdAt: string;
-  candidates: ManifestSummary[]; // 그 처리 회사의 IN_TRANSIT 인계서
+  candidates: ManifestSummary[]; // 그 처리 회사의 IN_TRANSIT 인계서. PENDING이 아니면 [] (§5e-2)
 }
 
 export interface PendingPage {

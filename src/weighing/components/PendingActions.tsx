@@ -161,6 +161,7 @@ export function PendingActions({ pending, onDone, onReload }: PendingActionsProp
             required
             pattern=".*\S.*"
             title="폐기 사유를 입력하세요"
+            maxLength={500}
             value={memo}
             onChange={(e) => setMemo(e.target.value)}
             placeholder="예: 테스트 메시지"

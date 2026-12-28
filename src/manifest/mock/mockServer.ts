@@ -419,7 +419,7 @@ export const MOCK_DISPATCH_STORAGE_KEY = 'mockDispatchDb.v4';
 // 정산 목(src/settlement/mock)의 저장소. 원장이 인계서에서 나오므로 함께 지운다.
 export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v1';
 // 계근 수신 목(src/weighing/mock)의 저장소. 수신 피드가 인계서의 계근을 가리키므로 함께 지운다.
-export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v4';
+export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v5'; // v5: 중복 행의 manifestIds는 빈 배열
 
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
@@ -478,9 +478,14 @@ export const MOCK_LATE_MESSAGE_ID = 'c1d5a0de-0000-4000-8000-000000000137';
 export function allocateNet(truckNetKg: number, declared: number[]): number[] {
   const total = Math.round(truckNetKg * 10);
   const sum = declared.reduce((s, kg) => s + kg, 0);
-  const shares = declared.map((kg) => Math.round((total * kg) / sum));
-  shares[shares.length - 1] += total - shares.reduce((s, x) => s + x, 0);
-  return shares.map((x) => x / 10);
+  const split = (round: (x: number) => number) => {
+    const shares = declared.map((kg) => round((total * kg) / sum));
+    shares[shares.length - 1] += total - shares.reduce((s, x) => s + x, 0);
+    return shares;
+  };
+  const shares = split(Math.round);
+  // 아주 가벼우면 앞의 반올림이 전체를 넘어 마지막이 음수가 된다. 그때만 버림으로 나눈다 (백엔드 Allocation과 같음)
+  return (shares[shares.length - 1] >= 0 ? shares : split(Math.floor)).map((x) => x / 10);
 }
 
 // 늦게 온 계근: 상태는 그대로 두고 경고 행만 남긴다 (mqtt-api-contract.md §1-4)

@@ -48,7 +48,7 @@ export async function listPendingReadings(params: ListPendingParams): Promise<Pe
       size: params.size,
     },
   });
-  // 매칭하지 않은 행의 resolvedManifestIds가 []인지 null인지는 계약에 없어서 []로 맞춘다
+  // 매칭하지 않은 행의 resolvedManifestIds는 []다 (§5d-7). 빠져 있어도 화면이 깨지지 않게 맞춘다
   const items = (data.items ?? []).map((p) => ({ ...p, resolvedManifestIds: p.resolvedManifestIds ?? [] }));
   return { items, nextCursor: data.nextCursor ?? null };
 }
@@ -59,7 +59,7 @@ export async function resolvePending(id: number, body: ResolveRequest): Promise<
   return data;
 }
 
-// 응답 본문의 모양은 계약에 없어서 쓰지 않는다
+// 실제 백엔드는 폐기한 보류 건을 돌려준다. 화면은 목록을 다시 불러오므로 쓰지 않는다
 export async function discardPending(id: number, body: DiscardRequest): Promise<void> {
   if (USE_MOCK) return weighingMock.discard(id, body);
   await api.post(`/api/pending-readings/${id}/discard`, body);
