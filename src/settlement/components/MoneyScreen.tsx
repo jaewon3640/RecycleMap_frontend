@@ -7,7 +7,7 @@ import { listBalances, sendAdjustment, sendPayments, sendReceipts } from '../set
 import { settlementMock } from '../mock/settlementMock';
 import type { CompanyBalance, MoneyResponse } from '../types';
 import { useIdempotentSubmit } from '../idempotency';
-import { describeMoneyError, describeSettlementError, formatSigned, formatWon } from '../labels';
+import { MAX_MEMO, MAX_WON, describeMoneyError, describeSettlementError, formatSigned, formatWon } from '../labels';
 import { Card, FIELD, Field, MOCK_TOOL, PRIMARY, PeriodSelect, SECONDARY, SIGN_HINT } from './shared';
 
 type Kind = 'payment' | 'receipt' | 'adjust';
@@ -144,6 +144,7 @@ function TransferForm({ kind, period, onPeriodChange, balances, onSettled }: For
                     type="number"
                     required
                     min={1}
+                    max={MAX_WON}
                     step={1}
                     inputMode="numeric"
                     value={r.amount}
@@ -152,7 +153,7 @@ function TransferForm({ kind, period, onPeriodChange, balances, onSettled }: For
                   />
                 </Field>
                 <Field label="메모 (선택)">
-                  <input value={r.memo} onChange={(e) => edit(i, { memo: e.target.value })} className={`${FIELD} w-48`} />
+                  <input maxLength={MAX_MEMO} value={r.memo} onChange={(e) => edit(i, { memo: e.target.value })} className={`${FIELD} w-48`} />
                 </Field>
                 {due !== null && (
                   <span className="text-xs text-gray-600 pb-2.5">
@@ -244,6 +245,7 @@ function AdjustForm({ period, onPeriodChange, balances, onSettled }: FormProps) 
                 type="number"
                 required
                 min={1}
+                max={MAX_WON}
                 step={1}
                 inputMode="numeric"
                 value={amount}
@@ -256,6 +258,7 @@ function AdjustForm({ period, onPeriodChange, balances, onSettled }: FormProps) 
                 required
                 pattern=".*\S.*"
                 title="조정 사유를 입력하세요"
+                maxLength={MAX_MEMO}
                 value={memo}
                 onChange={(e) => setMemo(e.target.value)}
                 className={`${FIELD} w-60`}

@@ -6,7 +6,7 @@ import { listWasteTypes } from '../../manifest/manifestApi';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { createUnitPrice, listUnitPrices } from '../settlementApi';
 import type { UnitPrice } from '../types';
-import { describeSettlementError, formatWon, kstDate } from '../labels';
+import { MAX_WON, describeSettlementError, formatWon, kstDate } from '../labels';
 import { Card, FIELD, Field, PRIMARY, Spinner } from './shared';
 
 const ROLES: CompanyRole[] = ['EMITTER', 'TRANSPORTER', 'PROCESSOR'];
@@ -100,7 +100,8 @@ export function PriceScreen() {
             <input
               type="number"
               required
-              min={1}
+              min={0}
+              max={MAX_WON}
               step={1}
               inputMode="numeric"
               value={pricePerTon}

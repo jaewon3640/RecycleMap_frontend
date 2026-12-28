@@ -12,6 +12,7 @@ import {
   PLUS_COLOR,
   RUN_STATUS_LABEL,
   SKIP_REASON_LABEL,
+  describeRunError,
   describeSettlementError,
   formatAxisWon,
   formatPeriod,
@@ -70,6 +71,7 @@ export function SummaryScreen({ period, onPeriodChange, onOpenManifest, onOpenLe
       await load();
     } catch (err) {
       setRunError(err);
+      await load(); // 실패도 실행 기록(FAILED)에 남고, 일부는 이미 원장에 들어갔을 수 있다
     } finally {
       setRunning(false);
     }
@@ -105,6 +107,11 @@ export function SummaryScreen({ period, onPeriodChange, onOpenManifest, onOpenLe
               목: 다른 관리자가 실행 중 흉내 (8초)
             </button>
           )}
+          {USE_MOCK && (
+            <button onClick={() => settlementMock.simulateRunFailure()} className={MOCK_TOOL}>
+              목: 다음 정산 실패 흉내
+            </button>
+          )}
         </div>
         <p className="text-xs text-gray-500" data-testid="run-status">
           {current
@@ -114,7 +121,7 @@ export function SummaryScreen({ period, onPeriodChange, onOpenManifest, onOpenLe
         </p>
       </Card>
 
-      <ErrorNotice error={runError} describe={describeSettlementError} onReload={reload} reloadLabel="다시 불러오기" />
+      <ErrorNotice error={runError} describe={describeRunError} onReload={reload} reloadLabel="다시 불러오기" />
       <ErrorNotice error={loadError} describe={describeSettlementError} />
 
       {result && (

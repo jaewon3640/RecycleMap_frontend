@@ -10,7 +10,7 @@ import {
   mockManifestStore,
   type MockStoredManifest,
 } from '../../manifest/mock/mockServer';
-import { currentPeriod, kstDate, shiftPeriod } from '../labels';
+import { MAX_MEMO, MAX_WON, currentPeriod, kstDate, shiftPeriod } from '../labels';
 import type {
   AdjustmentRequest,
   BalanceHistoryParams,
@@ -62,6 +62,7 @@ interface SettlementDb {
   snapshot: Record<number, { balance: number; updatedAt: string }>;
   source: BalanceSource; // 잔액 API가 읽는 곳. 백엔드 실험 2단계 이후를 흉내 내 기본은 SNAPSHOT
   idempotency: Record<string, { hash: string; response: { ledgerIds: number[] } }>;
+  failNextRun?: boolean; // 다음 정산 실행이 500으로 끝난다
   loseNextResponse: boolean; // 다음 지급·입금·조정을 반영한 뒤 응답만 잃어버린다
 }
 
@@ -79,7 +80,7 @@ const RUN_MS = 900;
 const MAX_HISTORY_MONTHS = 24; // §2c
 const DEFAULT_HISTORY_MONTHS = 12; // §2c
 
-function fail(status: number, code: SettlementErrorCode | ManifestErrorCode | 'UNAUTHORIZED', message: string): never {
+function fail(status: number, code: SettlementErrorCode | ManifestErrorCode | 'UNAUTHORIZED' | 'SERVER_ERROR', message: string): never {
   const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
   throw new AxiosError(message, `ERR_${status}`, config, null, {
     status,
@@ -117,6 +118,17 @@ function requireAdmin(): ManifestUser {
 function requirePeriod(period: unknown): asserts period is string {
   if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period))
     fail(400, 'INVALID_INPUT', '기간은 YYYY-MM 형식입니다.');
+}
+
+// 서버와 같은 순서와 문장: 상한 → 원 단위 정수
+function requireWon(value: unknown, field: string): asserts value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) fail(400, 'INVALID_INPUT', `${field} 는 필수입니다.`);
+  if (Math.abs(value) > MAX_WON) fail(400, 'INVALID_INPUT', `${field} 가 너무 큽니다.`);
+  if (!Number.isInteger(value)) fail(400, 'INVALID_INPUT', `${field} 는 원 단위 정수여야 합니다.`);
+}
+
+function requireMemo(memo: string | null): void {
+  if (memo !== null && memo.length > MAX_MEMO) fail(400, 'INVALID_INPUT', `memo 는 ${MAX_MEMO}자 이하입니다.`);
 }
 
 function companyRef(id: number): CompanyRef {
@@ -185,10 +197,14 @@ function settle(db: SettlementDb, period: string, at: string): Omit<RunResult, '
       }),
     );
   }
-  db.runs = db.runs.filter((r) => r.period !== period);
-  db.runs.push({ period, status: 'DONE', manifestCount, startedAt, finishedAt: at });
+  recordRun(db, { period, status: 'DONE', manifestCount, startedAt, finishedAt: at });
   const ledgerCount = db.ledger.filter((l) => l.period === period && l.manifestId !== null).length;
   return { period, status: 'DONE', manifestCount, ledgerCount, skipped, rerun };
+}
+
+// 실행 기록은 기간마다 한 줄. 실패한 기록만 있어도 다음 실행은 rerun: true다
+function recordRun(db: SettlementDb, run: SettlementRun): void {
+  db.runs = [...db.runs.filter((r) => r.period !== run.period), run];
 }
 
 function balanceOf(db: SettlementDb, companyId: number): number {
@@ -327,13 +343,13 @@ function idempotent(
   return delay(() => {
     try {
       requireAdmin();
-      if (!key?.trim()) fail(400, 'INVALID_INPUT', 'Idempotency-Key 헤더는 필수입니다.');
+      if (!key?.trim() || key.length > 100) fail(400, 'INVALID_INPUT', 'Idempotency-Key 헤더가 필요합니다 (100자 이하).');
       validate();
       const db = loadDb();
       const hash = `${path} ${json}`;
       const before = db.idempotency[key];
       if (before) {
-        if (before.hash !== hash) fail(409, 'IDEMPOTENCY_KEY_REUSED', '같은 Idempotency-Key로 다른 내용을 보냈습니다.');
+        if (before.hash !== hash) fail(409, 'IDEMPOTENCY_KEY_REUSED', '같은 Idempotency-Key 로 다른 요청이 이미 처리되었습니다.');
         logRequest({ path, key, body: json, result: '200 replayed' });
         return { ...before.response, replayed: true };
       }
@@ -368,7 +384,9 @@ function moveMoney(kind: 'payments' | 'receipts', period: string, body: MoneyReq
         if (!c) fail(400, 'INVALID_INPUT', `회사 #${it.companyId}가 없습니다.`);
         if ((c.role !== 'EMITTER') !== isPayment)
           fail(400, 'INVALID_INPUT', isPayment ? '지급은 운반·처리 회사만 됩니다.' : '입금은 배출 회사만 됩니다.');
-        if (!Number.isSafeInteger(it.amount) || it.amount <= 0) fail(400, 'INVALID_INPUT', '금액은 1원 이상의 정수입니다.');
+        requireWon(it.amount, 'amount');
+        if (it.amount <= 0) fail(400, 'INVALID_INPUT', 'amount 는 0보다 커야 합니다.');
+        requireMemo(it.memo);
       }
     },
     (db, at) => {
@@ -379,11 +397,7 @@ function moveMoney(kind: 'payments' | 'receipts', period: string, body: MoneyReq
         const balance = balanceOf(db, companyId);
         const limit = Math.max(0, isPayment ? -balance : balance);
         if (total > limit)
-          fail(
-            409,
-            'OVERPAYMENT',
-            `${companyRef(companyId).name}: ${isPayment ? '줄 돈' : '낼 돈'} ${limit.toLocaleString()}원보다 많은 ${total.toLocaleString()}원입니다.`,
-          );
+          fail(409, 'OVERPAYMENT', `회사 ${companyId} 의 잔액 ${balance}원을 넘는 금액입니다.`);
       });
       return body.items.map((it) =>
         append(db, {
@@ -417,8 +431,8 @@ export const settlementMock = {
       if (!mockManifestStore.wasteTypes.some((w) => w.id === body.wasteTypeId))
         fail(400, 'INVALID_INPUT', '폐기물 종류를 선택하세요.');
       if (!['EMITTER', 'TRANSPORTER', 'PROCESSOR'].includes(body.partyRole)) fail(400, 'INVALID_INPUT', '역할을 선택하세요.');
-      if (!Number.isSafeInteger(body.pricePerTon) || body.pricePerTon <= 0)
-        fail(400, 'INVALID_INPUT', '단가는 1원 이상의 정수입니다.');
+      requireWon(body.pricePerTon, 'pricePerTon');
+      if (body.pricePerTon < 0) fail(400, 'INVALID_INPUT', 'pricePerTon 은 음수일 수 없습니다.'); // 0원은 된다
       if (!/^\d{4}-\d{2}-\d{2}$/.test(body.validFrom ?? '')) fail(400, 'INVALID_INPUT', '적용 시작일을 입력하세요.');
       const db = loadDb();
       if (
@@ -426,7 +440,7 @@ export const settlementMock = {
           (p) => p.wasteTypeId === body.wasteTypeId && p.partyRole === body.partyRole && p.validFrom === body.validFrom,
         )
       )
-        fail(409, 'DUPLICATE_PRICE', `적용 시작일 ${body.validFrom}인 단가가 이미 있습니다. 다른 날짜로 추가하세요.`);
+        fail(409, 'DUPLICATE_PRICE', '같은 폐기물 종류 · 역할 · 적용일의 단가가 이미 있습니다.');
       const p: StoredPrice = { ...body, id: Math.max(0, ...db.prices.map((x) => x.id)) + 1 };
       db.prices.push(p);
       saveDb(db);
@@ -442,14 +456,22 @@ export const settlementMock = {
       requirePeriod(period);
       if (period > currentPeriod()) fail(400, 'INVALID_INPUT', '미래 달은 정산할 수 없습니다.');
       const db = loadDb();
-      if (isRunning(db, period)) fail(409, 'SETTLEMENT_RUNNING', `${period} 정산이 이미 실행 중입니다.`);
+      if (isRunning(db, period)) fail(409, 'SETTLEMENT_RUNNING', '같은 기간의 정산이 이미 실행 중입니다.');
       db.locks[period] = Date.now() + RUN_MS + 1_000;
       saveDb(db);
     }, 50);
     return delay(() => {
       const db = loadDb();
-      const result = settle(db, period, toOffsetIso(new Date()));
+      const at = toOffsetIso(new Date());
       delete db.locks[period];
+      if (db.failNextRun) {
+        db.failNextRun = false;
+        const settled = new Set(db.ledger.flatMap((l) => (l.period === period && l.manifestId !== null ? [l.manifestId] : [])));
+        recordRun(db, { period, status: 'FAILED', manifestCount: settled.size, startedAt: at, finishedAt: at });
+        saveDb(db);
+        fail(500, 'SERVER_ERROR', '서버 내부 오류가 발생했습니다.');
+      }
+      const result = settle(db, period, at);
       saveDb(db);
       return { ...result, elapsedMs: Math.round(performance.now() - started) };
     }, RUN_MS);
@@ -501,7 +523,8 @@ export const settlementMock = {
       const only = u.role === 'ADMIN' ? companyId : u.company!.id;
       // 원장 행이 있는 회사만. 회사를 지정했으면 행이 없어도 0으로 준다.
       const ids = only === undefined ? [...new Set(db.ledger.map((l) => l.companyId))].sort((a, b) => a - b) : [only];
-      return ids.map((id) => ({
+      const known = ids.filter((id) => mockManifestStore.companies.some((c) => c.id === id)); // 없는 회사는 빈 목록
+      return known.map((id) => ({
         company: companyRef(id),
         balance: db.source === 'SNAPSHOT' ? db.snapshot[id]?.balance ?? 0 : balanceOf(db, id),
         source: db.source,
@@ -526,11 +549,11 @@ export const settlementMock = {
       if (from > to) fail(400, 'INVALID_INPUT', 'from은 to보다 늦을 수 없습니다.');
       if (to >= shiftPeriod(from, MAX_HISTORY_MONTHS))
         fail(400, 'INVALID_INPUT', `기간은 최대 ${MAX_HISTORY_MONTHS}개월까지 조회할 수 있습니다.`);
-      if (!mockManifestStore.companies.some((c) => c.id === id)) fail(400, 'INVALID_INPUT', '회사를 선택하세요.');
+      if (id === undefined) fail(400, 'INVALID_INPUT', 'companyId 는 필수입니다.');
       const db = loadDb();
       const points: BalanceHistoryPoint[] = [];
       for (let p = from; p <= to; p = shiftPeriod(p, 1))
-        points.push({ period: p, closingBalance: closingBalanceOf(db, id!, p) });
+        points.push({ period: p, closingBalance: closingBalanceOf(db, id, p) });
       return points;
     });
   },
@@ -582,9 +605,10 @@ export const settlementMock = {
       () => {
         requirePeriod(body.period);
         if (!mockManifestStore.companies.some((c) => c.id === body.companyId)) fail(400, 'INVALID_INPUT', '회사를 선택하세요.');
-        if (!Number.isSafeInteger(body.amount) || body.amount === 0)
-          fail(400, 'INVALID_INPUT', '조정 금액은 0이 아닌 정수입니다.');
-        if (!body.memo?.trim()) fail(400, 'INVALID_INPUT', '조정 사유(memo)를 입력하세요.');
+        requireWon(body.amount, 'amount');
+        if (body.amount === 0) fail(400, 'INVALID_INPUT', 'amount 는 0일 수 없습니다.');
+        if (!body.memo?.trim()) fail(400, 'INVALID_INPUT', 'memo 는 필수입니다.');
+        requireMemo(body.memo);
       },
       (db, at) => [append(db, { ...body, type: 'ADJUST', manifestId: null, createdAt: at })],
     );
@@ -615,6 +639,13 @@ export const settlementMock = {
   simulateRunning(period: string): void {
     const db = loadDb();
     db.locks[period] = Date.now() + 8_000;
+    saveDb(db);
+  },
+
+  // 다음 정산 실행이 500으로 끝나고 실행 기록은 FAILED로 남는다
+  simulateRunFailure(): void {
+    const db = loadDb();
+    db.failNextRun = true;
     saveDb(db);
   },
 
