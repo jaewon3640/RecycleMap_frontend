@@ -6,7 +6,7 @@ import { Card, Empty, FIELD, Field, PeriodSelect, SECONDARY, Spinner } from '../
 import { currentPeriod, formatPeriod, shiftPeriod } from '../../settlement/labels';
 import { getSpcChart, getSpcSummary } from '../discrepancyApi';
 import type { SpcChartData, SpcSummaryRow } from '../types';
-import { describeDiscrepancyError, formatRate } from '../labels';
+import { BASELINE_N, describeDiscrepancyError, formatRate } from '../labels';
 import { LINK, MethodBadge, Stat } from './shared';
 import { ControlChart } from './ControlChart';
 import type { ScreenProps } from './DiscrepancyHome';
@@ -54,9 +54,10 @@ export function SpcScreen({ selection, onSelectionChange, onOpenManifest }: Scre
                 <tr className="text-xs text-gray-500 border-b border-gray-100 whitespace-nowrap">
                   <th className="text-left font-medium py-2 pr-3">배출사</th>
                   <th className="font-medium py-2 px-3">계근</th>
-                  <th className="font-medium py-2 px-3">관리한계 이탈</th>
-                  <th className="font-medium py-2 px-3">연속 쏠림</th>
-                  <th className="font-medium py-2 pl-3">허용오차 초과</th>
+                  <th className="font-medium py-2 px-3">허용오차 초과</th>
+                  <th className="font-medium py-2 px-3">확인할 신호: 관리한계 이탈</th>
+                  <th className="font-medium py-2 px-3">확인할 신호: 연속 쏠림</th>
+                  <th className="font-medium py-2 pl-3">관리한계 기준</th>
                 </tr>
               </thead>
               <tbody>
@@ -72,16 +73,28 @@ export function SpcScreen({ selection, onSelectionChange, onOpenManifest }: Scre
                       </button>
                     </th>
                     <td className="px-3 tabular-nums">{r.points}</td>
+                    <td className="px-3 tabular-nums">{count(r.fixedCount)}</td>
                     <td className="px-3 tabular-nums">{count(r.rule1Count)}</td>
                     <td className="px-3 tabular-nums">{count(r.rule2Count)}</td>
-                    <td className="pl-3 tabular-nums">{count(r.fixedCount)}</td>
+                    <td className="pl-3 tabular-nums whitespace-nowrap">
+                      {r.baselineReady ? (
+                        <span className="text-gray-500">있음</span>
+                      ) : (
+                        <span className="font-semibold text-amber-800">
+                          기준 건수 부족({r.baselineCount}/{BASELINE_N})
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <p className="text-xs text-gray-500">배출사 이름을 누르면 아래에 관리도가 열립니다.</p>
+        <p className="text-xs text-gray-500 break-keep">
+          건수는 계근 대사가 저장한 불일치 수입니다. 이 기간의 대사를 실행하기 전이면 0입니다. 확인할 신호는 평소와 다르다는 뜻이고 오류로 확정된
+          것은 아닙니다. 배출사 이름을 누르면 아래에 관리도가 열립니다.
+        </p>
       </Card>
       {generatorId !== undefined && (
         <ChartPanel
@@ -186,17 +199,17 @@ function ChartPanel({ generatorId, name, onOpenManifest }: { generatorId: number
             <ControlChart data={data} />
             {base &&
               (flagged.length === 0 ? (
-                <p className="text-sm text-gray-600">이 기간에 관리한계 이탈이나 연속 쏠림이 없습니다.</p>
+                <p className="text-sm text-gray-600">이 기간에 확인할 신호가 없습니다.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm" data-testid="flagged-table">
-                    <caption className="text-left font-bold text-gray-900 pb-2">표시된 점 {flagged.length}건 (최신순)</caption>
+                    <caption className="text-left font-bold text-gray-900 pb-2">확인할 신호 {flagged.length}건 (최신순)</caption>
                     <thead>
                       <tr className="text-xs text-gray-500 border-b border-gray-100 text-left whitespace-nowrap">
                         <th className="font-medium py-2 pr-3">인계서</th>
                         <th className="font-medium py-2 px-3">계근 시각</th>
                         <th className="font-medium py-2 px-3 text-right">오차율</th>
-                        <th className="font-medium py-2 pl-3">판정</th>
+                        <th className="font-medium py-2 pl-3">신호</th>
                       </tr>
                     </thead>
                     <tbody>

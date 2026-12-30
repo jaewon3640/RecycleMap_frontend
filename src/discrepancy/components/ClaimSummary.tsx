@@ -1,5 +1,6 @@
 import { formatDateTime } from '../../manifest/labels';
 import { Amount } from '../../settlement/components/shared';
+import { formatPeriod } from '../../settlement/labels';
 import { CLAIM_STATUS_LABEL, CLAIM_STATUS_STYLE, formatKg3, formatRate } from '../labels';
 import type { Claim } from '../types';
 import { Badge, LINK, MethodBadge, Stat } from './shared';
@@ -26,14 +27,15 @@ export function ClaimSummary({
         <MethodBadge method={c.method} />
         <span className="ml-auto text-xs text-gray-500">{formatDateTime(c.createdAt)} 접수</span>
       </div>
-      <dl className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <dl className="grid grid-cols-2 sm:grid-cols-6 gap-3">
         <Stat label="신고량">{formatKg3(c.declaredKg)}</Stat>
         <Stat label="계근 무게">{formatKg3(c.netKg)}</Stat>
         <Stat label="오차율">{formatRate(c.errorRate)}</Stat>
         <Stat label="배출사 주장 무게">{formatKg3(c.claimedKg)}</Stat>
+        <Stat label="정산 기간">{c.settlementPeriod ? formatPeriod(c.settlementPeriod) : '정산 전'}</Stat>
         {c.status !== 'REJECTED' && (
           <Stat label={c.status === 'ACCEPTED' ? '조정액' : '예상 조정액'}>
-            {c.expectedAdjustAmount === null ? '정산 전' : <Amount value={c.expectedAdjustAmount} />}
+            {c.expectedAdjustAmount === null ? '-' : <Amount value={c.expectedAdjustAmount} />}
           </Stat>
         )}
       </dl>

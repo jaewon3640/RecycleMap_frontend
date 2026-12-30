@@ -3,11 +3,11 @@ import { RefreshCw } from 'lucide-react';
 import { USE_MOCK } from '../../manifest/manifestApi';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Amount, Card, Empty, Field, MOCK_TOOL, PRIMARY, SECONDARY, SIGN_HINT, Spinner } from '../../settlement/components/shared';
-import { formatSigned } from '../../settlement/labels';
-import { acceptClaim, listClaims, rejectClaim } from '../discrepancyApi';
+import { formatPeriod, formatSigned } from '../../settlement/labels';
+import { acceptClaim, getDiscrepancy, listClaims, rejectClaim } from '../discrepancyApi';
 import { discrepancyMock } from '../mock/discrepancyMock';
 import type { Claim } from '../types';
-import { CLAIM_STATUS_LABEL, describeDiscrepancyError, describeSubmitError } from '../labels';
+import { CLAIM_STATUS_LABEL, describeDiscrepancyError, describeSubmitError, settleFirst } from '../labels';
 import { DoneNotice, FilterSelect, PAGE_SIZE, Pager, TextInput, usePagedList } from './shared';
 import { ClaimSummary } from './ClaimSummary';
 import type { ScreenProps } from './DiscrepancyHome';
@@ -133,6 +133,20 @@ function DecisionForm({ claim, decision, onCancel, onReload, onDone }: DecisionF
   const accepting = decision === 'accept';
   const amount = claim.expectedAdjustAmount;
 
+  // 정산 전이면 몇 월 정산이 필요한지 알려 준다. 클레임에는 계근한 달이 없어 불일치에서 읽는다. 못 받으면 달 없이 안내한다
+  const needsPeriod = accepting && claim.settlementPeriod === null;
+  const [measuredPeriod, setMeasuredPeriod] = useState<string>();
+  useEffect(() => {
+    if (!needsPeriod) return;
+    let stale = false;
+    getDiscrepancy(claim.discrepancyId)
+      .then((d) => !stale && setMeasuredPeriod(d.period))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [needsPeriod, claim.discrepancyId]);
+
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -158,12 +172,14 @@ function DecisionForm({ claim, decision, onCancel, onReload, onDone }: DecisionF
           <p className="text-sm font-bold text-gray-900">수락하면 배출사 원장에 조정을 넣습니다</p>
           {amount === null ? (
             <p className="mt-2 rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 break-keep">
-              <strong>정산 전</strong>이라 예상 조정액이 없습니다. 이 인계서의 정산을 먼저 실행해야 수락할 수 있습니다.
+              <strong>정산 전</strong>이라 예상 조정액이 없습니다.{' '}
+              {measuredPeriod ? settleFirst(measuredPeriod) : '이 인계서의 정산을 먼저 실행해야 수락할 수 있습니다.'}
             </p>
           ) : (
             <>
               <p className="mt-1 text-sm">
                 예상 조정액 <Amount value={amount} className="text-xl font-bold ml-1" />
+                {claim.settlementPeriod && <span className="ml-2 text-gray-600">{formatPeriod(claim.settlementPeriod)} 정산에 반영</span>}
               </p>
               <p className="text-xs text-gray-600 mt-1">
                 {amount === 0 ? '조정액이 0원이면 조정 원장을 만들지 않습니다.' : SIGN_HINT}
@@ -181,7 +197,12 @@ function DecisionForm({ claim, decision, onCancel, onReload, onDone }: DecisionF
         onChange={setMemo}
         placeholder="배출사에게 보입니다"
       />
-      <ErrorNotice error={error} describe={describeSubmitError} onReload={onReload} reloadLabel="목록 다시 불러오기" />
+      <ErrorNotice
+        error={error}
+        describe={(err) => describeSubmitError(err, measuredPeriod)}
+        onReload={onReload}
+        reloadLabel="목록 다시 불러오기"
+      />
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" disabled={busy || (!accepting && !memo.trim())} className={PRIMARY}>
           {busy ? '처리 중...' : accepting ? '수락하기' : '거절하기'}

@@ -59,8 +59,8 @@ export function MyDiscrepancyScreen({ selection, onSelectionChange, onOpenManife
       )}
       <Card title={list.data ? `내 불일치 ${list.data.totalElements}건` : '내 불일치'}>
         <p className="text-sm text-gray-600 break-keep">
-          신고량과 처리장 계근 무게가 평소보다 많이 다른 인계서입니다. 계근 무게가 잘못됐다고 생각하면 클레임을 내세요. 클레임은 인계서마다
-          하나씩 검토합니다.
+          신고량과 처리장 계근 무게가 허용오차보다 많이 다르거나, 평소와 달라 확인이 필요한 인계서입니다. 계근 무게가
+          잘못됐다고 생각하면 클레임을 내세요. 클레임은 인계서마다 하나씩 검토합니다.
         </p>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="상태">
@@ -200,7 +200,7 @@ function ClaimForm({ row, onCancel, onReload, onDone }: ClaimFormProps) {
       </label>
       {kgInvalid && (
         <p role="alert" className="text-xs text-red-700">
-          0보다 큰 숫자를 소수 3자리까지 입력하세요.
+          0보다 크고 999,999,999.999 이하인 숫자를 소수 3자리까지 입력하세요.
         </p>
       )}
       <TextInput label="사유" required value={reason} onChange={setReason} placeholder="계근 무게가 잘못됐다고 보는 이유" />

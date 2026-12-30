@@ -8,7 +8,7 @@ import { toOffsetIso } from '../../manifest/labels';
 import { MOCK_DISCREPANCY_STORAGE_KEY, mockManifestStore } from '../../manifest/mock/mockServer';
 import { mockSettlementStore } from '../../settlement/mock/settlementMock';
 import { currentPeriod, kstDate, shiftPeriod } from '../../settlement/labels';
-import { MAX_TEXT } from '../labels';
+import { BASELINE_N, MAX_CLAIMED_KG, MAX_TEXT } from '../labels';
 import type {
   Claim,
   ClaimStatus,
@@ -29,7 +29,6 @@ import type {
 } from '../types';
 
 const TOLERANCE = 0.1;
-const BASELINE_N = 20;
 const RUN_LENGTH = 8;
 
 const LATENCY_MS = 250;
@@ -114,9 +113,11 @@ function requireViewer(): ManifestUser {
   return u;
 }
 
-function requirePeriod(period: unknown): asserts period is string {
+function requirePeriod(period: unknown, field = 'period'): asserts period is string {
   if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period))
-    fail(400, 'INVALID_INPUT', '기간은 YYYY-MM 형식입니다.');
+    fail(400, 'INVALID_INPUT', `${field} 는 YYYY-MM 형식이어야 합니다.`);
+  // 실행과 조회가 같은 규칙이다(§4c-5)
+  if (period > currentPeriod()) fail(400, 'INVALID_INPUT', `${field} 는 미래 달일 수 없습니다.`);
 }
 
 function requireText(value: unknown, field: string): string {
@@ -298,6 +299,7 @@ function toClaim(db: DiscrepancyDb, c: StoredClaim): Claim {
     errorRate,
     method,
     expectedAdjustAmount: expectedAdjust(db, c),
+    settlementPeriod: mockSettlementStore.chargeOf(manifestId)?.period ?? null,
   };
 }
 
@@ -445,7 +447,6 @@ export const discrepancyMock = {
     await delay(() => {
       requireAdmin();
       requirePeriod(period);
-      if (period > currentPeriod()) fail(400, 'INVALID_INPUT', '미래 달은 대사할 수 없습니다.');
       const db = loadDb();
       if (isRunning(db, period)) fail(409, 'DISCREPANCY_RUNNING', '같은 기간의 대사가 이미 실행 중입니다.');
       db.locks[period] = Date.now() + RUN_MS + 1_000;
@@ -467,13 +468,16 @@ export const discrepancyMock = {
     }, RUN_MS);
   },
 
-  listRuns(period: string): Promise<DiscrepancyRun[]> {
+  // 최신 먼저. period가 없으면 모든 달(§4c-5)
+  listRuns(period?: string): Promise<DiscrepancyRun[]> {
     return delay(() => {
       requireAdmin();
-      requirePeriod(period);
+      if (period !== undefined) requirePeriod(period);
       const db = loadDb();
-      const rows = db.runs.filter((r) => r.period === period).sort((a, b) => b.id - a.id);
-      return isRunning(db, period) ? [runRow(db.seq, period, 'RUNNING', 0, 0, toOffsetIso(new Date()), null), ...rows] : rows;
+      const running = Object.keys(db.locks)
+        .filter((p) => isRunning(db, p))
+        .map((p, i) => runRow(db.seq + i, p, 'RUNNING', 0, 0, toOffsetIso(new Date()), null));
+      return [...running, ...db.runs].filter((r) => !period || r.period === period).sort((a, b) => b.id - a.id);
     });
   },
 
@@ -494,6 +498,17 @@ export const discrepancyMock = {
     });
   },
 
+  getDiscrepancy(id: number): Promise<Discrepancy> {
+    return delay(() => {
+      const u = currentUser();
+      const row = loadDb().rows.find((r) => r.id === id);
+      if (!row) fail(404, 'DISCREPANCY_NOT_FOUND', '계근 불일치를 찾을 수 없습니다.');
+      if (u.role !== 'ADMIN' && (u.role !== 'EMITTER_STAFF' || u.company?.id !== row.generatorId))
+        fail(403, 'ACCESS_DENIED', '접근 권한이 없습니다.');
+      return toDiscrepancy(row);
+    });
+  },
+
   dismiss(id: number, memo: string): Promise<void> {
     return delay(() => {
       requireAdmin();
@@ -508,27 +523,29 @@ export const discrepancyMock = {
     });
   },
 
-  // 요약의 건수는 저장된 불일치가 아니라 관리도와 같은 판정으로 센다 → 대사 전에도 두 화면의 숫자가 같다
+  // 방식별 건수는 대사가 저장한 불일치 행 수(모든 상태)라 대사 전이면 0이다. 관리도는 저장 여부와 상관없이 바로 판정한다(§4c-1, §4c-7)
   spcSummary(period: string): Promise<SpcSummaryRow[]> {
     return delay(() => {
       requireAdmin();
       requirePeriod(period);
       const all = measured();
-      const points = judgeAll(all);
       const inPeriod = all.filter((m) => m.period === period);
-      return [...new Set(inPeriod.map((m) => m.generatorId))]
+      const saved = loadDb().rows.filter((r) => r.period === period);
+      return [...new Set([...inPeriod, ...saved].map((m) => m.generatorId))]
         .sort((a, b) => a - b)
         .map((generatorId) => {
-          const mine = inPeriod.filter((m) => m.generatorId === generatorId);
-          const methods = mine.flatMap((m) => methodsOf(m, points.get(m.manifestId)!));
-          const count = (method: DiscrepancyMethod) => methods.filter((x) => x === method).length;
+          const count = (method: DiscrepancyMethod) =>
+            saved.filter((r) => r.generatorId === generatorId && r.method === method).length;
+          const baselineCount = all.filter((m) => m.generatorId === generatorId).length;
           return {
             generatorId,
             name: mockManifestStore.companyIdName(generatorId).name,
-            points: mine.length,
+            points: inPeriod.filter((m) => m.generatorId === generatorId).length,
             rule1Count: count('SPC_RULE1'),
             rule2Count: count('SPC_RULE2'),
             fixedCount: count('FIXED'),
+            baselineReady: baselineCount >= BASELINE_N,
+            baselineCount,
           };
         });
     });
@@ -544,8 +561,8 @@ export const discrepancyMock = {
         to = currentPeriod();
         from = shiftPeriod(to, 1 - DEFAULT_MONTHS);
       }
-      requirePeriod(from);
-      requirePeriod(to);
+      requirePeriod(from, 'from');
+      requirePeriod(to, 'to');
       if (from > to) fail(400, 'INVALID_INPUT', 'from은 to보다 늦을 수 없습니다.');
       if (to >= shiftPeriod(from, MAX_MONTHS)) fail(400, 'INVALID_INPUT', `기간은 최대 ${MAX_MONTHS}개월까지 조회할 수 있습니다.`);
       // 판정은 전체 이력으로 하고 점만 기간으로 자른다
@@ -565,6 +582,7 @@ export const discrepancyMock = {
       if (row.generatorId !== u.company?.id) fail(403, 'ACCESS_DENIED', '자기 회사의 불일치가 아닙니다.');
       const { claimedKg } = body;
       if (!Number.isFinite(claimedKg) || claimedKg <= 0) fail(400, 'INVALID_INPUT', 'claimedKg 는 0보다 커야 합니다.');
+      if (claimedKg > MAX_CLAIMED_KG) fail(400, 'INVALID_INPUT', 'claimedKg 가 너무 큽니다.');
       if (Number(claimedKg.toFixed(3)) !== claimedKg) fail(400, 'INVALID_INPUT', 'claimedKg 는 소수 3자리까지입니다.');
       const reason = requireText(body.reason, 'reason');
       // §4b-4: 열린 클레임은 인계서당 1개. 방식이 다른 행이어도 막는다

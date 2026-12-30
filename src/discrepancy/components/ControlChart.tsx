@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { formatDateTime } from '../../manifest/labels';
 import { kstDate } from '../../settlement/labels';
-import { POINT_COLOR, RULE1_COLOR, RULE2_COLOR, formatRate } from '../labels';
+import { METHOD_LABEL, POINT_COLOR, RULE1_COLOR, RULE2_COLOR, formatRate } from '../labels';
 import type { SpcChartData, SpcPoint } from '../types';
 
 type Row = SpcPoint & { x: number };
@@ -33,8 +33,8 @@ function PointTooltip({ active, payload }: { active?: boolean; payload?: Array<{
       </p>
       <p>{formatDateTime(p.measuredAt)}</p>
       {p.inBaseline && <p>기준 구간</p>}
-      {p.rule1 && <p className="font-semibold">관리한계 이탈</p>}
-      {p.rule2 && <p className="font-semibold">연속 쏠림</p>}
+      {p.rule1 && <p className="font-semibold">{METHOD_LABEL.SPC_RULE1}</p>}
+      {p.rule2 && <p className="font-semibold">{METHOD_LABEL.SPC_RULE2}</p>}
     </div>
   );
 }
@@ -66,11 +66,11 @@ export function ControlChart({ data }: { data: SpcChartData }) {
   return (
     <figure className="space-y-2">
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-700" aria-label="범례">
-        <Legend mark={<Mark cx={8} cy={8} rule1={false} rule2={false} />}>{baseline ? '정상' : '오차율'}</Legend>
+        <Legend mark={<Mark cx={8} cy={8} rule1={false} rule2={false} />}>{baseline ? '신호 없음' : '오차율'}</Legend>
         {baseline && (
           <>
-            <Legend mark={<Mark cx={8} cy={8} rule1 rule2={false} />}>관리한계 이탈 (Rule 1)</Legend>
-            <Legend mark={<Mark cx={8} cy={8} rule1={false} rule2 />}>같은 쪽 연속 8점 이상 (Rule 2)</Legend>
+            <Legend mark={<Mark cx={8} cy={8} rule1 rule2={false} />}>확인할 신호: 관리한계 이탈 (Rule 1)</Legend>
+            <Legend mark={<Mark cx={8} cy={8} rule1={false} rule2 />}>확인할 신호: 같은 쪽 연속 8점 이상 (Rule 2)</Legend>
             <Legend mark={<Mark cx={8} cy={8} rule1 rule2 />}>둘 다</Legend>
             <Legend mark={<rect x={1} y={2} width={14} height={12} fill="#e2e8f0" />}>기준 구간</Legend>
           </>

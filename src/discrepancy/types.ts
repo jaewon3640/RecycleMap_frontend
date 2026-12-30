@@ -1,4 +1,4 @@
-// W6 API 계약(w6-api-contract.md) 타입 정의. §4b가 앞 절보다 우선한다.
+// W6 API 계약(w6-api-contract.md) 타입 정의. §4c, §4b가 앞 절보다 우선한다.
 // 계약을 바꿔야 하면 이 파일보다 계약 문서를 먼저 고친다.
 // 계약의 GENERATOR는 이 저장소의 EMITTER_STAFF(배출 회사 직원)다.
 
@@ -52,7 +52,7 @@ export interface DiscrepancyRunResult {
   rerun: boolean;
 }
 
-// 계약에 응답 필드가 없어 §1 discrepancy_run 열을 그대로 옮겼다
+// 실행 기록(§4c-4). 실행 응답과 달리 번호 이름이 runId가 아니라 id다
 export interface DiscrepancyRun {
   id: number;
   period: string;
@@ -92,10 +92,13 @@ export interface SpcChartData {
 export interface SpcSummaryRow {
   generatorId: number;
   name: string;
-  points: number;
+  points: number; // 그 달 대상 건수
+  // 대사가 저장한 불일치 행 수(모든 상태). 대사 전이면 0이다(§4c-1)
   rule1Count: number;
   rule2Count: number;
   fixedCount: number;
+  baselineReady: boolean;
+  baselineCount: number; // 지금까지(모든 달)의 대상 건수
 }
 
 // ───────────── 클레임 (§4, §4b-5) ─────────────
@@ -115,6 +118,7 @@ export interface Claim {
   reason: string;
   status: ClaimStatus;
   expectedAdjustAmount: number | null; // 서버가 계산. 정산 전이면 null
+  settlementPeriod: string | null; // 그 인계서를 청구한 정산 기간(YYYY-MM). 정산 전이면 null
   decidedBy: number | null; // 사용자 id
   decidedAt: string | null;
   decisionMemo: string | null;

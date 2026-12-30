@@ -24,7 +24,8 @@ export async function runDiscrepancy(period: string): Promise<DiscrepancyRunResu
   return data;
 }
 
-export async function listDiscrepancyRuns(period: string): Promise<DiscrepancyRun[]> {
+// 최신 먼저. period가 없으면 모든 달
+export async function listDiscrepancyRuns(period?: string): Promise<DiscrepancyRun[]> {
   if (USE_MOCK) return discrepancyMock.listRuns(period);
   const { data } = await api.get<DiscrepancyRun[]>('/api/discrepancies/runs', { params: { period } });
   return data ?? [];
@@ -34,6 +35,12 @@ export async function listDiscrepancyRuns(period: string): Promise<DiscrepancyRu
 export async function listDiscrepancies(params: ListDiscrepanciesParams): Promise<Page<Discrepancy>> {
   if (USE_MOCK) return discrepancyMock.listDiscrepancies(params);
   const { data } = await api.get<Page<Discrepancy>>('/api/discrepancies', { params });
+  return data;
+}
+
+export async function getDiscrepancy(id: number): Promise<Discrepancy> {
+  if (USE_MOCK) return discrepancyMock.getDiscrepancy(id);
+  const { data } = await api.get<Discrepancy>(`/api/discrepancies/${id}`);
   return data;
 }
 

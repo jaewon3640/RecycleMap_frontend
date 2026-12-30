@@ -2,16 +2,17 @@ import { getApiError } from '../api';
 import { describeError, type ErrorView } from '../manifest/components/ErrorNotice';
 import type { ClaimStatus, DiscrepancyMethod, DiscrepancyRunStatus, DiscrepancyStatus } from './types';
 
+// SPC 판정은 확정된 오류가 아니라 확인할 신호다(§4c-6). FIXED만 "초과"라고 단정한다
 export const METHOD_LABEL: Record<DiscrepancyMethod, string> = {
   FIXED: '허용오차 초과',
-  SPC_RULE1: '관리한계 이탈',
-  SPC_RULE2: '연속 쏠림',
+  SPC_RULE1: '확인할 신호 · 관리한계 이탈',
+  SPC_RULE2: '확인할 신호 · 연속 쏠림',
 };
 
 export const METHOD_HINT: Record<DiscrepancyMethod, string> = {
   FIXED: '계근 무게가 신고량과 허용오차(기본 ±10%)보다 많이 다릅니다.',
-  SPC_RULE1: '이 배출사의 평소 오차 범위(관리한계)를 벗어났습니다.',
-  SPC_RULE2: '오차가 평균의 같은 쪽으로 8건 이상 이어졌습니다.',
+  SPC_RULE1: '이 배출사의 평소 오차 범위(관리한계)를 벗어났습니다. 오류로 확정된 것은 아닙니다.',
+  SPC_RULE2: '오차가 평균의 같은 쪽으로 8건 이상 이어졌습니다. 오류로 확정된 것은 아닙니다.',
 };
 
 // Rule 1 빨강, Rule 2 주황은 관리도와 같은 뜻이다
@@ -54,6 +55,8 @@ export const RUN_STATUS_LABEL: Record<DiscrepancyRunStatus, string> = {
 };
 
 export const MAX_TEXT = 500; // reason, memo
+export const MAX_CLAIMED_KG = 999_999_999.999; // §4c-7
+export const BASELINE_N = 20; // 관리한계를 정하는 데 필요한 건수(§1)
 
 export const RULE1_COLOR = '#c81e1e';
 export const RULE2_COLOR = '#f08c00';
@@ -71,12 +74,12 @@ export function formatKg3(kg: number): string {
   return `${kg.toLocaleString('ko-KR', { maximumFractionDigits: 3 })} kg`;
 }
 
-// 0 초과, 소수 3자리까지. 맞지 않으면 null
+// 0 초과, 상한 이하, 소수 3자리까지. 맞지 않으면 null
 export function parseClaimedKg(text: string): number | null {
   const t = text.trim();
   if (!/^\d+(\.\d{1,3})?$/.test(t)) return null;
   const kg = Number(t);
-  return kg > 0 ? kg : null;
+  return kg > 0 && kg <= MAX_CLAIMED_KG ? kg : null;
 }
 
 // ───────────── 오류 안내 (§5, §4b-1) ─────────────
@@ -139,6 +142,11 @@ export function describeDiscrepancyError(err: unknown): ErrorView {
   return describeError(err);
 }
 
+// 계약의 기준은 계근한 달이다(§4c-3). 정산은 처리를 끝낸 달로 묶으므로 달을 넘겨 처리한 건도 알려 준다
+export function settleFirst(measuredPeriod: string): string {
+  return `${measuredPeriod} 정산 후 수락 가능합니다. 달을 넘겨 처리를 끝낸 인계서는 처리한 달의 정산이 필요합니다.`;
+}
+
 function isUnknownResult(status: number | null): boolean {
   return status === null || status >= 500;
 }
@@ -159,8 +167,17 @@ export function describeRunError(err: unknown): ErrorView {
 
 // 클레임 접수·수락·거절·종결 전용. 응답을 못 받았으면 이미 처리됐을 수 있다.
 // 다시 보내도 서버가 상태로 막아 주므로 두 번 처리되지는 않는다.
-export function describeSubmitError(err: unknown): ErrorView {
-  const { status } = getApiError(err);
+// measuredPeriod(계근한 달)를 주면 NOT_SETTLED 안내에 그 달을 쓴다.
+export function describeSubmitError(err: unknown, measuredPeriod?: string): ErrorView {
+  const { status, code } = getApiError(err);
+  if (code === 'NOT_SETTLED' && measuredPeriod) {
+    return {
+      tone: 'warn',
+      title: '아직 정산하지 않은 인계서입니다',
+      message: `${settleFirst(measuredPeriod)} 정산 메뉴에서 먼저 실행하세요.`,
+      needsReload: true,
+    };
+  }
   if (isUnknownResult(status)) {
     return {
       tone: 'error',

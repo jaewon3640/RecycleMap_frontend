@@ -45,7 +45,7 @@ export function RunScreen({ selection, onSelectionChange, onOpenManifest, onChan
     setRunsError(null);
     try {
       const rows = await listDiscrepancyRuns(period);
-      if (seq === runsSeq.current) setRuns([...rows].sort((a, b) => b.id - a.id));
+      if (seq === runsSeq.current) setRuns(rows); // 최신 먼저 온다(§4c-4)
     } catch (err) {
       if (seq === runsSeq.current) setRunsError(err);
     }
@@ -275,7 +275,7 @@ function DismissForm({ row, onCancel, onDone, onReload }: { row: Discrepancy; on
       className="rounded-xl bg-gray-50 border border-gray-200 p-4 space-y-3 max-w-2xl"
     >
       <p className="text-sm font-bold text-gray-900">
-        인계서 #{row.manifestId}의 {METHOD_LABEL[row.method]} 불일치를 종결합니다
+        인계서 #{row.manifestId}의 불일치({METHOD_LABEL[row.method]})를 종결합니다
       </p>
       <p className="text-xs text-gray-600">종결하면 배출사가 이 불일치로 클레임을 낼 수 없고, 되돌릴 수 없습니다.</p>
       <TextInput label="종결 사유" required value={memo} onChange={setMemo} />
