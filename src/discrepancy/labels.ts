@@ -144,7 +144,7 @@ export function describeDiscrepancyError(err: unknown): ErrorView {
 
 // 계약의 기준은 계근한 달이다(§4c-3). 정산은 처리를 끝낸 달로 묶으므로 달을 넘겨 처리한 건도 알려 준다
 export function settleFirst(measuredPeriod: string): string {
-  return `${measuredPeriod} 정산 후 수락 가능합니다. 달을 넘겨 처리를 끝낸 인계서는 처리한 달의 정산이 필요합니다.`;
+  return `${measuredPeriod} 정산 후 수락 가능합니다. 아직 처리 전이거나 달을 넘겨 처리한 인계서는 처리를 끝낸 달의 정산이 필요합니다.`;
 }
 
 function isUnknownResult(status: number | null): boolean {
