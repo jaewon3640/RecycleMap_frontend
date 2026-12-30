@@ -289,6 +289,7 @@ function toDiscrepancy(r: StoredDiscrepancy): Discrepancy {
 
 function toClaim(db: DiscrepancyDb, c: StoredClaim): Claim {
   const { manifestId, generatorId, declaredKg, netKg, errorRate, method } = rowOf(db, c.discrepancyId);
+  const settlementPeriod = mockSettlementStore.chargeOf(manifestId)?.period ?? null;
   return {
     ...c,
     manifestId,
@@ -299,7 +300,8 @@ function toClaim(db: DiscrepancyDb, c: StoredClaim): Claim {
     errorRate,
     method,
     expectedAdjustAmount: expectedAdjust(db, c),
-    settlementPeriod: mockSettlementStore.chargeOf(manifestId)?.period ?? null,
+    settlementPeriod,
+    expectedSettlementPeriod: settlementPeriod ?? mockSettlementStore.expectedPeriodOf(manifestId),
   };
 }
 

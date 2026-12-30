@@ -119,6 +119,7 @@ export interface Claim {
   status: ClaimStatus;
   expectedAdjustAmount: number | null; // 서버가 계산. 정산 전이면 null
   settlementPeriod: string | null; // 그 인계서를 청구한 정산 기간(YYYY-MM). 정산 전이면 null
+  expectedSettlementPeriod: string | null; // 처리를 끝낸 달(§4c-9). 처리 전이면 null, 정산이 끝났으면 settlementPeriod와 같다
   decidedBy: number | null; // 사용자 id
   decidedAt: string | null;
   decisionMemo: string | null;

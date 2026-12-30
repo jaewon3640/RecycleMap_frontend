@@ -142,9 +142,9 @@ export function describeDiscrepancyError(err: unknown): ErrorView {
   return describeError(err);
 }
 
-// 계약의 기준은 계근한 달이다(§4c-3). 정산은 처리를 끝낸 달로 묶으므로 달을 넘겨 처리한 건도 알려 준다
-export function settleFirst(measuredPeriod: string): string {
-  return `${measuredPeriod} 정산 후 수락 가능합니다. 아직 처리 전이거나 달을 넘겨 처리한 인계서는 처리를 끝낸 달의 정산이 필요합니다.`;
+// 클레임의 expectedSettlementPeriod로 만드는 안내(§4c-9). 처리 전이면 null이다
+export function settleFirst(expectedPeriod: string | null): string {
+  return expectedPeriod ? `${expectedPeriod} 정산 후 수락 가능` : '처리 완료 후 정산하면 수락 가능';
 }
 
 function isUnknownResult(status: number | null): boolean {
@@ -167,14 +167,14 @@ export function describeRunError(err: unknown): ErrorView {
 
 // 클레임 접수·수락·거절·종결 전용. 응답을 못 받았으면 이미 처리됐을 수 있다.
 // 다시 보내도 서버가 상태로 막아 주므로 두 번 처리되지는 않는다.
-// measuredPeriod(계근한 달)를 주면 NOT_SETTLED 안내에 그 달을 쓴다.
-export function describeSubmitError(err: unknown, measuredPeriod?: string): ErrorView {
+// 수락 폼은 expectedPeriod(클레임의 expectedSettlementPeriod)를 준다. NOT_SETTLED 안내에 쓴다.
+export function describeSubmitError(err: unknown, expectedPeriod?: string | null): ErrorView {
   const { status, code } = getApiError(err);
-  if (code === 'NOT_SETTLED' && measuredPeriod) {
+  if (code === 'NOT_SETTLED' && expectedPeriod !== undefined) {
     return {
       tone: 'warn',
       title: '아직 정산하지 않은 인계서입니다',
-      message: `${settleFirst(measuredPeriod)} 정산 메뉴에서 먼저 실행하세요.`,
+      message: settleFirst(expectedPeriod),
       needsReload: true,
     };
   }

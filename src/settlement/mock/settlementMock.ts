@@ -424,6 +424,11 @@ export const mockSettlementStore = {
     const row = loadDb().ledger.find((l) => l.manifestId === manifestId && l.type === 'CHARGE');
     return row?.unitPrice === undefined ? null : { period: row.period, unitPrice: row.unitPrice };
   },
+  // 인계서가 정산에 들어갈 달(처리를 끝낸 달). 처리 전이면 null
+  expectedPeriodOf(manifestId: number): string | null {
+    const m = mockManifestStore.load().manifests.find((x) => x.id === manifestId);
+    return (m && processedDate(m)?.slice(0, 7)) ?? null;
+  },
   // 클레임 수락의 조정 원장. 조정 API와 같은 멱등 기록을 써서 같은 키로는 한 번만 만든다
   adjustOnce(key: string, body: AdjustmentRequest, at: string): number {
     const db = loadDb();
