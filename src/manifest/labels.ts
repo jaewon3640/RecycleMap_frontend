@@ -20,6 +20,17 @@ export const STATUS_STYLE: Record<ManifestStatus, string> = {
   REJECTED: 'bg-red-50 text-red-700 border-red-200',
 };
 
+// 지도(캔버스)에는 Tailwind 클래스를 쓸 수 없어 STATUS_STYLE의 글자색(700, 취소는 500)을 값으로 둔다
+export const STATUS_COLOR: Record<ManifestStatus, string> = {
+  REQUESTED: '#0369a1',
+  ASSIGNED: '#4338ca',
+  IN_TRANSIT: '#b45309',
+  RECEIVED: '#0f766e',
+  PROCESSED: '#15803d',
+  CANCELLED: '#6b7280',
+  REJECTED: '#b91c1c',
+};
+
 // 전이 버튼 문구 (목적 상태 기준)
 export const TRANSITION_LABEL: Partial<Record<ManifestStatus, string>> = {
   ASSIGNED: '운반자 배정',

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, Building2, FlaskConical, LogOut, Scale, TriangleAlert, Wallet } from 'lucide-react';
+import { ArrowLeft, Building2, FlaskConical, LogOut, MapPinned, Scale, TriangleAlert, Wallet } from 'lucide-react';
 import { Logo } from '../../components/Logo';
 import type { ManifestUser } from '../types';
 import { COMPANY_ROLE_LABEL, USER_ROLE_LABEL } from '../labels';
@@ -16,11 +16,12 @@ interface ManifestLayoutProps {
   onOpenDiscrepancy?: () => void; // 계근 대사·클레임(W6). 관리자·배출자만 보이고, 그 화면에서는 넘기지 않는다
   onOpenSettlement?: () => void; // 정산(W5). 모든 역할, 정산 화면에서는 넘기지 않는다
   onOpenWeighing?: () => void; // 계근 수신·보류 큐(MQTT). 처리자·관리자만 보이고, 그 화면에서는 넘기지 않는다
+  onOpenTracking?: () => void; // 관제 지도(W7). 관리자·운반자만 보이고, 그 화면에서는 넘기지 않는다
   wide?: boolean; // 배차 보드처럼 넓은 화면
   children: ReactNode;
 }
 
-export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, onOpenDiscrepancy, onOpenSettlement, onOpenWeighing, wide = false, children }: ManifestLayoutProps) {
+export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, onOpenDiscrepancy, onOpenSettlement, onOpenWeighing, onOpenTracking, wide = false, children }: ManifestLayoutProps) {
   const discrepancyLabel = user.role === 'ADMIN' ? '계근 대사' : '불일치·클레임';
   const width = wide ? 'max-w-7xl' : 'max-w-4xl';
   // 목 모드 전용: 데모 계정을 바로 바꿔 역할별 흐름(배출 → 배차 → 인수 → 계근)을 확인한다.
@@ -55,6 +56,16 @@ export function ManifestLayout({ user, title, onBack, onLogout, onUserSwitched, 
               {USER_ROLE_LABEL[user.role]} · {user.name}
             </span>
           </div>
+          {onOpenTracking && (user.role === 'ADMIN' || user.role === 'TRANSPORTER_STAFF') && (
+            <button
+              onClick={onOpenTracking}
+              aria-label="관제 지도"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg text-sm text-gray-600 hover:bg-gray-100 transition-colors whitespace-nowrap"
+            >
+              <MapPinned className="w-4 h-4" />
+              <span className="hidden sm:inline">관제 지도</span>
+            </button>
+          )}
           {onOpenWeighing && (user.role === 'PROCESSOR_STAFF' || user.role === 'ADMIN') && (
             <button
               onClick={onOpenWeighing}

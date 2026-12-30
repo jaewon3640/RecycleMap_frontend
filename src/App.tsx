@@ -15,6 +15,8 @@ import type { ManifestUser } from "./manifest/types";
 import { DispatchBoard, type BoardSelection } from "./dispatch/components/DispatchBoard";
 // 계근 수신·보류 큐(MQTT) 화면
 import { WeighingHome, type WeighingSelection } from "./weighing/components/WeighingHome";
+// 관제 지도(W7) 화면
+import { TrackingHome, type TrackingSelection } from "./tracking/components/TrackingHome";
 // 정산(W5) 화면. recharts가 커서 정산을 열 때만 내려받는다.
 import type { SettlementSelection } from "./settlement/components/SettlementHome";
 const SettlementHome = lazy(() => import("./settlement/components/SettlementHome"));
@@ -32,9 +34,10 @@ export type ViewType =
   | "dispatch-board" // 배차 보드 (관리자·운반자)
   | "weighing" // 계근 수신 현황·보류 큐 (처리자·관리자)
   | "settlement" // 정산 (관리자: 전체 메뉴, 다른 역할: 원장·잔액)
+  | "tracking" // 관제 지도·과거 궤적 (관리자·운반자)
   | "discrepancy"; // 계근 대사·SPC·클레임 (관리자), 내 불일치·클레임 (배출자)
 
-type DetailBack = "manifest-list" | "dispatch-board" | "settlement" | "weighing" | "discrepancy";
+type DetailBack = "manifest-list" | "dispatch-board" | "settlement" | "weighing" | "discrepancy" | "tracking";
 
 function getInitialView(): ViewType {
   if (!localStorage.getItem('accessToken')) return 'login';
@@ -52,7 +55,7 @@ function App() {
   );
   const [selectedManifestId, setSelectedManifestId] = useState<number | null>(null);
   const [manifestEpoch, setManifestEpoch] = useState(0); // 계정 전환·목 초기화 시 화면 재마운트
-  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산, 계근 수신, 계근 대사)
+  // 인계서 상세에서 뒤로 갈 화면(목록, 배차 보드, 정산, 계근 수신, 계근 대사, 관제 지도)
   const [detailBack, setDetailBack] = useState<DetailBack>("manifest-list");
   // 배차 보드에서 고른 날짜·처리 회사(다른 화면에 갔다 와도 유지, 계정이 바뀌면 초기화)
   const [boardSelection, setBoardSelection] = useState<BoardSelection>({});
@@ -62,6 +65,8 @@ function App() {
   const [weighingSelection, setWeighingSelection] = useState<WeighingSelection>({});
   // 계근 대사·클레임에서 고른 메뉴·필터(위와 같은 규칙)
   const [discrepancySelection, setDiscrepancySelection] = useState<DiscrepancySelection>({});
+  // 관제 지도에서 고른 메뉴·날짜·차량(위와 같은 규칙)
+  const [trackingSelection, setTrackingSelection] = useState<TrackingSelection>({});
   const openManifest = (id: number, from: DetailBack) => {
     setSelectedManifestId(id);
     setDetailBack(from);
@@ -76,6 +81,7 @@ function App() {
     setSettlementSelection({});
     setWeighingSelection({});
     setDiscrepancySelection({});
+    setTrackingSelection({});
     setManifestEpoch((n) => n + 1);
     setCurrentView("manifest-list");
   };
@@ -135,6 +141,7 @@ function App() {
           title={ROLE_HOME[manifestUser.role].title}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
@@ -157,6 +164,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
@@ -176,6 +184,7 @@ function App() {
           onBack={() => setCurrentView(detailBack)}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
@@ -193,6 +202,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
@@ -206,6 +216,27 @@ function App() {
         </ManifestLayout>
       )}
 
+      {manifestUser && currentView === "tracking" && (
+        <ManifestLayout
+          key={`tracking-${manifestEpoch}`}
+          user={manifestUser}
+          title="관제 지도"
+          wide
+          onBack={() => setCurrentView("manifest-list")}
+          onLogout={handleLogout}
+          onUserSwitched={enterManifest}
+          onOpenDiscrepancy={() => setCurrentView("discrepancy")}
+          onOpenSettlement={() => setCurrentView("settlement")}
+          onOpenWeighing={() => setCurrentView("weighing")}
+        >
+          <TrackingHome
+            selection={trackingSelection}
+            onSelectionChange={setTrackingSelection}
+            onOpenManifest={(id) => openManifest(id, "tracking")}
+          />
+        </ManifestLayout>
+      )}
+
       {manifestUser && currentView === "weighing" && (
         <ManifestLayout
           key={`weighing-${manifestEpoch}`}
@@ -215,6 +246,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenSettlement={() => setCurrentView("settlement")}
         >
@@ -236,6 +268,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenDiscrepancy={() => setCurrentView("discrepancy")}
           onOpenWeighing={() => setCurrentView("weighing")}
         >
@@ -259,6 +292,7 @@ function App() {
           onBack={() => setCurrentView("manifest-list")}
           onLogout={handleLogout}
           onUserSwitched={enterManifest}
+          onOpenTracking={() => setCurrentView("tracking")}
           onOpenSettlement={() => setCurrentView("settlement")}
           onOpenWeighing={() => setCurrentView("weighing")}
         >

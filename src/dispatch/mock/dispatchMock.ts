@@ -712,4 +712,19 @@ export const mockDispatchStore = {
   },
   transporterIdOf: (plate: string): number | null => VEHICLES.find((x) => x.plate === plate)?.transporterId ?? null,
   dispatchedIds: (): Set<number> => dispatchedIds(loadDb()),
+  // ── 위치추적 목(src/tracking/mock)이 쓰는 것 ──
+  vehicles: VEHICLES,
+  locationOf: locOf,
+  ofDate(date: string): Dispatch[] {
+    const ms = manifestMap();
+    return loadDb()
+      .dispatches.filter((d) => d.date === date)
+      .sort((a, b) => a.vehicleId - b.vehicleId)
+      .map((d) => toDispatch(d, ms));
+  },
+  addConfirmed(date: string, vehicleId: number, processorId: number, stopIds: number[]): void {
+    const db = loadDb();
+    db.dispatches.push({ id: db.seq++, date, status: 'CONFIRMED', version: 1, vehicleId, processorId, stopIds });
+    saveDb(db);
+  },
 };

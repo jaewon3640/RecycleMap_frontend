@@ -463,6 +463,9 @@ export const MOCK_SETTLEMENT_STORAGE_KEY = 'mockSettlementDb.v2';
 // 계근 수신 목(src/weighing/mock)의 저장소. 수신 피드가 인계서의 계근을 가리키므로 함께 지운다.
 export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v5'; // v5: 중복 행의 manifestIds는 빈 배열
 
+// 위치추적 목(src/tracking/mock)의 저장소. 오늘 운행이 배차·인계서에서 나오므로 함께 지운다.
+export const MOCK_TRACKING_STORAGE_KEY = 'mockTrackingDb.v1';
+
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
   status: string;
@@ -483,6 +486,7 @@ export function resetMockDb(): void {
   sessionStorage.removeItem(MOCK_DISCREPANCY_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_SETTLEMENT_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_WEIGHING_STORAGE_KEY);
+  sessionStorage.removeItem(MOCK_TRACKING_STORAGE_KEY);
 }
 
 // ───────────── 오류 흉내 (axios 오류 형태로 던져 화면의 오류 처리 경로를 그대로 탄다) ─────────────
@@ -899,6 +903,52 @@ export const mockManifestStore = {
       truckNetKg,
     };
     applyTransition(m, 'RECEIVED', actor, memo ?? mqttMemo(w.scaleId ?? 0));
+  },
+  // 위치추적 목의 오늘 운행용. 배차 완료(일부는 운반 중) 인계서를 만들고 id를 준 순서대로 돌려준다.
+  addCarried(rows: Array<{ emitterId: number; processorId: number; transporterId: number; pickedUp: boolean }>): number[] {
+    const db = loadDb();
+    const created = rows.map((r, i): StoredManifest => {
+      const path: ManifestStatus[] = ['REQUESTED', 'ASSIGNED', ...(r.pickedUp ? (['IN_TRANSIT'] as const) : [])];
+      const actors = [r.emitterId === 10 ? 1 : 99, 4, r.transporterId === 20 ? 2 : 98];
+      const history: HistoryEntry[] = path.map((to, k) => ({
+        kind: 'TRANSITION',
+        from: k === 0 ? null : path[k - 1],
+        to,
+        actor: actorOf(actors[k]),
+        at: minutesAgo((3 - k) * 30),
+        memo: null,
+      }));
+      return {
+        id: db.seq++,
+        status: path[path.length - 1],
+        wasteTypeId: (i % WASTE_TYPES.length) + 1,
+        emitterId: r.emitterId,
+        transporterId: r.transporterId,
+        processorId: r.processorId,
+        declaredKg: 500 + i * 100,
+        memo: null,
+        pickupDate: null,
+        windowOpen: null,
+        windowClose: null,
+        serviceMinutes: null,
+        version: path.length - 1,
+        createdAt: history[0].at,
+        updatedAt: history[history.length - 1].at,
+        weighing: null,
+        history,
+      };
+    });
+    db.manifests.push(...created);
+    saveDb(db);
+    return created.map((m) => m.id);
+  },
+  // 배차 완료인 건만 운반 중으로 바꾼다(차량이 정지점을 지났을 때)
+  pickUp(ids: number[]) {
+    const db = loadDb();
+    const targets = db.manifests.filter((m) => m.status === 'ASSIGNED' && ids.includes(m.id));
+    if (targets.length === 0) return;
+    targets.forEach((m) => applyTransition(m, 'IN_TRANSIT', actorOf(m.transporterId === 20 ? 2 : 98), null));
+    saveDb(db);
   },
   addLateWarning(m: StoredManifest, messageId: string) {
     m.history.push(lateEntry(m.status, messageId, toOffsetIso(new Date())));
