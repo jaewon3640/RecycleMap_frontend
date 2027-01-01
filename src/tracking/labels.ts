@@ -13,9 +13,13 @@ export function shiftDate(date: string, days: number): string {
   return new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+// 모든 단위를 내림한다. 59.9초는 "59초 전"이다(§3d-4)
 export function formatAgo(recordedAt: string, now: number): string {
-  const sec = Math.max(0, Math.round((now - Date.parse(recordedAt)) / 1000));
-  return sec < 60 ? `${sec}초 전` : `${Math.floor(sec / 60)}분 전`;
+  const sec = Math.max(0, Math.floor((now - Date.parse(recordedAt)) / 1000));
+  if (sec < 60) return `${sec}초 전`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}분 전`;
+  if (sec < 86_400) return `${Math.floor(sec / 3600)}시간 전`;
+  return `${Math.floor(sec / 86_400)}일 전`;
 }
 
 export function formatClock(ms: number): string {
