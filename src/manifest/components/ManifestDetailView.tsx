@@ -16,7 +16,7 @@ import { MOCK_MISSING_MANIFEST_ID, mockServer } from '../mock/mockServer';
 import { StatusBadge } from './StatusBadge';
 import { ErrorNotice } from './ErrorNotice';
 import { LotProgress } from '../../lots/components/LotProgress';
-import { REJECT_BLOCK_REASON, describeRejectError, lotBlockReason } from '../../lots/labels';
+import { describeRejectError, lotBlockReason, rejectBlockReason } from '../../lots/labels';
 import { getLotAvailability } from '../../lots/lotApi';
 import type { LotAvailability } from '../../lots/types';
 import { WeighingForm } from './WeighingForm';
@@ -60,7 +60,7 @@ export function ManifestDetailView({ id, user, onOpenTrace }: ManifestDetailView
   const blockReason = (to: ManifestStatus): string | null => {
     if (!lots) return null;
     if (to === 'PROCESSED') return lotBlockReason(lots);
-    return to === 'REJECTED' && lots.inputKg > 0 ? REJECT_BLOCK_REASON : null;
+    return to === 'REJECTED' ? rejectBlockReason(lots) : null;
   };
 
   const load = useCallback(async () => {

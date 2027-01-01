@@ -5,8 +5,8 @@ import { DoneNotice } from '../../discrepancy/components/shared';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { Card, Empty, FIELD, Field, SECONDARY, Spinner } from '../../settlement/components/shared';
 import { shiftDate, todayKst } from '../../tracking/labels';
-import { LOSS_WARNING_RATE, describeLotError, formatKg2, formatPercent } from '../labels';
-import { getOee, runOee } from '../lotApi';
+import { describeLotError, formatKg2, formatPercent } from '../labels';
+import { getOee, listLots, runOee } from '../lotApi';
 import type { OeeDay, OeeRunResult } from '../types';
 import type { ScreenProps } from './LotHome';
 import { useLines } from './useLines';
@@ -21,6 +21,7 @@ export function OeeScreen({ processorId, isAdmin, selection, onSelectionChange }
   const badRange = from > to || (Date.parse(to) - Date.parse(from)) / 86_400_000 >= MAX_DAYS;
 
   const [rows, setRows] = useState<OeeDay[] | null>(null);
+  const [warningRate, setWarningRate] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [epoch, setEpoch] = useState(0);
   useEffect(() => {
@@ -28,8 +29,13 @@ export function OeeScreen({ processorId, isAdmin, selection, onSelectionChange }
     setError(null);
     if (lineId === undefined || badRange) return;
     let stale = false;
-    getOee(lineId, from, to).then(
-      (r) => !stale && setRows(r),
+    // 가동률 응답에는 손실률 경고 기준이 없어 이 라인의 로트 항목에서 읽는다(§3d-3). 로트가 없으면 손실률도 없다
+    Promise.all([getOee(lineId, from, to), listLots({ lineId, size: 1 })]).then(
+      ([days, lots]) => {
+        if (stale) return;
+        setRows(days);
+        setWarningRate(lots.items[0]?.lossWarningRate ?? null);
+      },
       (err) => !stale && setError(err),
     );
     return () => {
@@ -83,7 +89,7 @@ export function OeeScreen({ processorId, isAdmin, selection, onSelectionChange }
             <OeeChart rows={rows} from={from} to={to} />
           </Card>
           <Card title="일별 값">
-            <OeeTable rows={rows} />
+            <OeeTable rows={rows} warningRate={warningRate} />
           </Card>
         </>
       )}
@@ -254,7 +260,7 @@ function OeeChart({ rows, from, to }: { rows: OeeDay[]; from: string; to: string
   );
 }
 
-function OeeTable({ rows }: { rows: OeeDay[] }) {
+function OeeTable({ rows, warningRate }: { rows: OeeDay[]; warningRate: number | null }) {
   return (
     <div className="overflow-x-auto">
       <table data-testid="oee-table" className="w-full text-sm text-right whitespace-nowrap">
@@ -278,7 +284,7 @@ function OeeTable({ rows }: { rows: OeeDay[] }) {
                 {formatPercent(r.performance)}
               </td>
               <td className="px-3">
-                {r.lossRate !== null && r.lossRate > LOSS_WARNING_RATE && <span className="text-xs text-amber-800 mr-1.5">기준 초과</span>}
+                {r.lossRate !== null && warningRate !== null && r.lossRate > warningRate && <span className="text-xs text-amber-800 mr-1.5">기준 초과</span>}
                 {formatPercent(r.lossRate)}
               </td>
               <td className="px-3">

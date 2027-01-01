@@ -6,13 +6,13 @@ import { formatDateTime } from '../../manifest/labels';
 import { USE_MOCK } from '../../manifest/manifestApi';
 import { Card, FIELD, Field, PRIMARY, SECONDARY, Spinner } from '../../settlement/components/shared';
 import {
-  LOSS_WARNING_RATE,
   LOT_STATUS_LABEL,
   LOT_STATUS_STYLE,
   MAX_PRODUCT_TYPE,
   describeLotError,
   formatKg2,
   formatPercent,
+  formatRateLimit,
   parseKg,
   previewLoss,
 } from '../labels';
@@ -47,12 +47,12 @@ export function LotPanel({ lotId, processorId, onOpenManifest, onTrace, onClosed
   const [busy, setBusy] = useState(false);
   const requestSeq = useRef(0); // 늦게 온 앞선 응답은 버린다
 
-  const outputPages = useRef(1); // 잔재물까지 계속 쌓이므로 산출물은 최근 것부터 필요한 만큼만 받는다
+  const outputPages = useRef(1); // 산출물은 계속 쌓이므로 최근 것부터 필요한 만큼만 받는다
   const loadCandidates = useCallback(async () => {
     const pages = Array.from({ length: outputPages.current }, (_, page) => page);
     const [manifests, ...outputs] = await Promise.all([
       listInputManifests(processorId),
-      ...pages.map((page) => listOutputs(processorId, { available: true, page, size: 100 })),
+      ...pages.map((page) => listOutputs(processorId, { available: true, residue: false, page, size: 100 })),
     ]);
     const items = outputs.flatMap((p) => p.items);
     setCandidates({ manifests, outputs: items, moreOutputs: Math.max(0, outputs[0].totalElements - items.length) });
@@ -263,7 +263,7 @@ function InputForm({
   const options =
     source === 'manifest'
       ? candidates.manifests.map((m) => ({ id: m.manifestId, remaining: m.remainingKg, text: `#${m.manifestId} ${m.emitterName} · ${m.wasteTypeName}` }))
-      : candidates.outputs.map((o) => ({ id: o.id, remaining: o.remainingKg, text: `#${o.id} ${o.productType}${o.residue ? '(잔재물)' : ''} · ${o.lineName}` }));
+      : candidates.outputs.map((o) => ({ id: o.id, remaining: o.remainingKg, text: `#${o.id} ${o.productType} · ${o.lineName}` }));
   const picked = options.find((o) => String(o.id) === id);
   const kg = parseKg(text);
   const over = picked !== undefined && kg !== null && kg > picked.remaining;
@@ -393,7 +393,7 @@ function KgHint({ text }: { text: string }) {
 // 마감하면 저장될 손실을 미리 보여 준다
 function ClosePreview({ lot, busy, onClose }: { lot: LotDetail; busy: boolean; onClose: () => void }) {
   const [confirming, setConfirming] = useState(false);
-  const p = previewLoss(lot.inputKg, lot.outputKg);
+  const p = previewLoss(lot.inputKg, lot.outputKg, lot.lossWarningRate);
   const missing = lot.inputs.length === 0 ? '투입이 하나 이상 있어야 마감할 수 있습니다.' : lot.outputs.length === 0 ? '산출이 하나 이상 있어야 마감할 수 있습니다.' : null;
   const blocked = missing !== null || p.exceeded;
   return (
@@ -412,7 +412,7 @@ function ClosePreview({ lot, busy, onClose }: { lot: LotDetail; busy: boolean; o
       )}
       {!missing && p.warning && (
         <Warning>
-          손실률이 기준 {formatPercent(LOSS_WARNING_RATE, 0)}를 넘었습니다. 빠뜨린 산출이 없는지 확인하세요. 이대로 마감하면 손실 경고가 남습니다.
+          손실률이 기준 {formatRateLimit(lot.lossWarningRate)}를 넘었습니다. 빠뜨린 산출이 없는지 확인하세요. 이대로 마감하면 손실 경고가 남습니다.
         </Warning>
       )}
       {confirming && !blocked ? (

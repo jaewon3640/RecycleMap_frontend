@@ -37,6 +37,7 @@ import type {
 
 const LATENCY_MS = 200;
 const PLANNED_MIN = 480;
+const LOSS_WARNING_RATE = 0.15; // 서버 설정 recycle.lot.loss-warning-rate의 기본값
 const MAX_DEPTH = 20; // 거쳐 간 로트 수
 const DAY_MS = 86_400_000;
 const PROCESSOR = 30;
@@ -142,7 +143,7 @@ function insertOutput(db: LotDb, lotId: number, productType: string, kg: number,
 function finish(db: LotDb, lot: StoredLot, at: number): void {
   const inputs = db.inputs.filter((i) => i.lotId === lot.id);
   const outputs = db.outputs.filter((o) => o.lotId === lot.id);
-  const p = previewLoss(sumKg(inputs), sumKg(outputs));
+  const p = previewLoss(sumKg(inputs), sumKg(outputs), LOSS_WARNING_RATE);
   // 가장 많이 투입된 산출물(같으면 id가 작은 것)이 대표 원료다. 마감 때 정한다(§3c-10)
   const bySource = new Map<number, number>();
   inputs.forEach((i) => i.sourceOutputId !== null && bySource.set(i.sourceOutputId, (bySource.get(i.sourceOutputId) ?? 0) + toCents(i.kg)));
@@ -449,6 +450,7 @@ function toSummary(db: LotDb, lot: StoredLot): LotSummary {
     lossKg: lot.lossKg,
     lossRate: lot.lossRate,
     lossWarning: lot.lossWarning,
+    lossWarningRate: LOSS_WARNING_RATE,
   };
 }
 
@@ -663,7 +665,7 @@ export const lotMock = {
     });
   },
 
-  listOutputs(processorId: number, { available, page, size }: ListOutputsParams): Promise<Page<OutputItem>> {
+  listOutputs(processorId: number, { available, residue, page, size }: ListOutputsParams): Promise<Page<OutputItem>> {
     return read((db, user) => {
       requireOwner(user, processorId);
       const lines = new Map(db.lines.filter((l) => l.processorId === processorId).map((l) => [l.id, l.name]));
@@ -680,6 +682,7 @@ export const lotMock = {
           residue: o.residue,
           createdAt: iso(o.createdAt),
         }))
+        .filter((o) => residue === undefined || o.residue === residue)
         // 다시 투입할 수 있는 것은 마감된 로트의 산출물뿐이다
         .filter((o) => !available || (o.remainingKg > 0 && lots.get(o.lotId)!.endedAt !== null))
         .sort((a, b) => b.id - a.id);

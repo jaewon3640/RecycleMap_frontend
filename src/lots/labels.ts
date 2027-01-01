@@ -25,7 +25,6 @@ export const TRACE_KIND_STYLE: Record<TraceKind, string> = {
   MANIFEST: 'bg-teal-50 text-teal-700 border-teal-200',
 };
 
-export const LOSS_WARNING_RATE = 0.15; // 서버 설정 recycle.lot.loss-warning-rate의 기본값
 export const MAX_PRODUCT_TYPE = 50;
 export const MAX_LINE_NAME = 50;
 
@@ -39,6 +38,9 @@ export function formatKg2(kg: number): string {
 export function formatPercent(rate: number | null, digits = 2): string {
   return rate === null ? '-' : `${(rate * 100).toFixed(digits)}%`;
 }
+
+// 손실률 경고 기준. 15%, 12.5%처럼 필요한 자리까지만 쓴다
+export const formatRateLimit = (rate: number): string => `${Number((rate * 100).toFixed(2))}%`;
 
 // 0 초과, 소수 2자리까지. 맞지 않으면 null
 export function parseKg(text: string): number | null {
@@ -60,12 +62,12 @@ export interface LossPreview {
   warning: boolean;
 }
 
-// 마감 때 서버가 하는 계산(규칙 4)과 같다. 반올림한 손실률로 경고를 판단한다
-export function previewLoss(inputKg: number, outputKg: number): LossPreview {
+// 마감 때 서버가 하는 계산(규칙 4)과 같다. 반올림한 손실률을 로트 응답의 lossWarningRate와 비교한다
+export function previewLoss(inputKg: number, outputKg: number, warningRate: number): LossPreview {
   const input = toCents(inputKg);
   const loss = input - toCents(outputKg);
   const lossRate = input > 0 ? Math.round((loss * 10_000) / input) / 10_000 : null;
-  return { lossKg: loss / 100, lossRate, exceeded: loss < 0, warning: lossRate !== null && lossRate > LOSS_WARNING_RATE };
+  return { lossKg: loss / 100, lossRate, exceeded: loss < 0, warning: lossRate !== null && lossRate > warningRate };
 }
 
 // 처리 완료를 막는 이유(규칙 3). 막지 않으면 null
@@ -76,6 +78,14 @@ export function lotBlockReason(a: LotAvailability): string | null {
   const open = subtractKg(a.inputKg, a.closedInputKg);
   if (open > 0) parts.push(`${formatKg2(open)}이 들어간 로트를 아직 마감하지 않았습니다`);
   return `계근한 ${formatKg2(a.weighedKg)} 전부가 마감된 로트에 들어가야 처리 완료로 바꿀 수 있습니다. ${parts.join('. ')}.`;
+}
+
+// 반려를 막는 이유(§3d-2). 작업 중 로트에서는 뺄 수 있지만 마감된 로트에 들어간 양은 되돌릴 수 없다
+export function rejectBlockReason(a: LotAvailability): string | null {
+  if (a.inputKg <= 0) return null;
+  if (a.closedInputKg > 0)
+    return `마감된 로트에 ${formatKg2(a.closedInputKg)}이 들어가 있어 반려할 수 없습니다. 마감된 로트의 투입은 뺄 수 없습니다.`;
+  return `작업 중인 로트에 ${formatKg2(a.inputKg)}이 투입되어 있어 반려할 수 없습니다. 반려하려면 라인·로트 작업에서 투입을 먼저 빼세요.`;
 }
 
 // ───────────── 오류 안내 (§5) ─────────────
@@ -170,8 +180,9 @@ export function describeLineError(err: unknown): ErrorView {
   return { ...view, message: '작업 중인 로트가 있는 라인은 멈출 수 없습니다. 로트를 마감한 뒤 다시 시도하세요.' };
 }
 
-// 인계서 상세의 반려 전용. 로트에 투입한 인계서도 ILLEGAL_TRANSITION으로 막힌다(§3c-6)
-export const REJECT_BLOCK_REASON =
+// 인계서 상세의 반려 전용. 로트에 투입한 인계서도 ILLEGAL_TRANSITION으로 막힌다(§3d-2).
+// 여기서는 어느 로트에 들어갔는지 몰라 두 경우를 함께 안내한다
+const REJECT_BLOCK_REASON =
   '로트에 투입한 인계서는 반려할 수 없습니다. 작업 중인 로트라면 투입을 먼저 빼세요. 마감된 로트에 들어간 양은 뺄 수 없습니다.';
 
 export function describeRejectError(err: unknown): ErrorView {

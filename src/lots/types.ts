@@ -1,4 +1,4 @@
-// W8 계약(w8-lot-contract.md) 타입 정의. §3c, §3b, §3 순서로 우선한다.
+// W8 계약(w8-lot-contract.md) 타입 정의. §3d, §3c, §3b, §3 순서로 우선한다.
 // 계약을 바꿔야 하면 이 파일보다 계약 문서를 먼저 고친다.
 
 // ───────────── 라인 (§1, §3b-1) ─────────────
@@ -39,6 +39,7 @@ export interface LotSummary {
   lossKg: number | null; // 마감 전 null
   lossRate: number | null; // 소수 4자리 비율
   lossWarning: boolean;
+  lossWarningRate: number; // 서버 설정값(§3d-3). 이보다 크면 경고
 }
 
 // manifestId와 sourceOutputId 중 하나만 값이 있다
@@ -99,6 +100,7 @@ export interface OutputItem {
 
 export interface ListOutputsParams {
   available?: boolean; // true면 남은 양이 있는 것만
+  residue?: boolean; // 잔재물만(true) 또는 잔재물 제외(false). 없으면 전부(§3d-1)
   page?: number;
   size?: number;
 }
