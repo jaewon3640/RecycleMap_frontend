@@ -466,6 +466,26 @@ export const MOCK_WEIGHING_STORAGE_KEY = 'mockWeighingDb.v5'; // v5: 중복 행�
 // 위치추적 목(src/tracking/mock)의 저장소. 오늘 운행은 여기에만 있고 다른 목에는 보이지 않는다.
 export const MOCK_TRACKING_STORAGE_KEY = 'mockTrackingDb.v2'; // v2: 배차와 인계서 상태를 직접 들고 있다
 
+// 로트·가동률 목(src/lots/mock)의 저장소. 라인과 로트는 여기에만 있고, 인계서 목은 처리 완료·반려 조건만 읽는다.
+export const MOCK_LOT_STORAGE_KEY = 'mockLotDb.v1';
+
+// 로트 투입 현황(W8 §3c-5·6). 로트 목이 이 파일을 import하므로 저장소를 직접 읽는다. 로트 목을 아직 쓰지 않았으면 라인이 없는 것으로 본다.
+interface StoredLots {
+  lines: Array<{ processorId: number; active: boolean }>;
+  lots: Array<{ id: number; endedAt: number | null }>;
+  inputs: Array<{ lotId: number; manifestId: number | null; kg: number }>;
+}
+function lotProgress(m: StoredManifest): { used: boolean; incomplete: boolean } {
+  const raw = sessionStorage.getItem(MOCK_LOT_STORAGE_KEY);
+  if (!raw) return { used: false, incomplete: false };
+  const db = JSON.parse(raw) as StoredLots;
+  const inputs = db.inputs.filter((i) => i.manifestId === m.id);
+  const closed = new Set(db.lots.filter((l) => l.endedAt !== null).map((l) => l.id));
+  const closedKg = inputs.filter((i) => closed.has(i.lotId)).reduce((s, i) => s + Math.round(i.kg * 100), 0);
+  const required = db.lines.some((l) => l.processorId === m.processorId && l.active);
+  return { used: inputs.length > 0, incomplete: required && closedKg < Math.round((m.weighing?.netKg ?? 0) * 100) };
+}
+
 // PLANNED 배차에서 이 인계서가 든 것을 찾는다(§4d-2). 배차 목이 이 파일을 import하므로 저장소를 직접 읽는다.
 interface StoredPlan {
   status: string;
@@ -487,6 +507,7 @@ export function resetMockDb(): void {
   sessionStorage.removeItem(MOCK_SETTLEMENT_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_WEIGHING_STORAGE_KEY);
   sessionStorage.removeItem(MOCK_TRACKING_STORAGE_KEY);
+  sessionStorage.removeItem(MOCK_LOT_STORAGE_KEY);
 }
 
 // ───────────── 오류 흉내 (axios 오류 형태로 던져 화면의 오류 처리 경로를 그대로 탄다) ─────────────
@@ -763,6 +784,11 @@ export const mockServer = {
         fail(400, 'INVALID_INPUT', '운반 회사(transporterId)를 지정하세요.');
       if (body.to === 'RECEIVED' || !NEXT[m.status].includes(body.to))
         fail(409, 'ILLEGAL_TRANSITION', `${m.status}에서 ${body.to}(으)로 바꿀 수 없습니다.`);
+      // W8 §3c-5·6: ILLEGAL_TRANSITION → LOT_INPUT_INCOMPLETE → CONCURRENT_MODIFICATION
+      const lot = lotProgress(m);
+      if (body.to === 'REJECTED' && lot.used) fail(409, 'ILLEGAL_TRANSITION', '로트에 투입된 인계서는 반려할 수 없습니다.');
+      if (body.to === 'PROCESSED' && lot.incomplete)
+        fail(409, 'LOT_INPUT_INCOMPLETE', '계근한 양 전부가 마감된 로트에 투입되지 않았습니다.');
       // W4 §4d-2: 계획(PLANNED) 배차에 든 인계서는 직접 배정할 수 없다. 취소는 된다(아래에서 정지점을 뺀다).
       const planned = findPlanned(m.id);
       if (body.to === 'ASSIGNED' && planned)

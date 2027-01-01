@@ -15,16 +15,21 @@ import { USE_MOCK, getManifest, listCompanies, transitionManifest, weighManifest
 import { MOCK_MISSING_MANIFEST_ID, mockServer } from '../mock/mockServer';
 import { StatusBadge } from './StatusBadge';
 import { ErrorNotice } from './ErrorNotice';
+import { LotProgress } from '../../lots/components/LotProgress';
+import { REJECT_BLOCK_REASON, describeRejectError, lotBlockReason } from '../../lots/labels';
+import { getLotAvailability } from '../../lots/lotApi';
+import type { LotAvailability } from '../../lots/types';
 import { WeighingForm } from './WeighingForm';
 
 interface ManifestDetailViewProps {
   id: number;
   user: ManifestUser;
+  onOpenTrace: (manifestId: number) => void; // 로트 정방향 추적
 }
 
 const DANGER: ManifestStatus[] = ['CANCELLED', 'REJECTED'];
 
-export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
+export function ManifestDetailView({ id, user, onOpenTrace }: ManifestDetailViewProps) {
   const [detail, setDetail] = useState<ManifestDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -35,6 +40,28 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
   const [transporters, setTransporters] = useState<Company[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+
+  // 로트 투입 현황(W8). 계근한 뒤에만 의미가 있다. 못 받으면 버튼을 막지 않고 서버 판단에 맡긴다
+  const [lots, setLots] = useState<LotAvailability | null>(null);
+  const [lotsError, setLotsError] = useState<unknown>(null);
+  useEffect(() => {
+    setLots(null);
+    setLotsError(null);
+    if (!detail?.weighing || (detail.status !== 'RECEIVED' && detail.status !== 'PROCESSED')) return;
+    let stale = false;
+    getLotAvailability(detail.id).then(
+      (a) => !stale && setLots(a),
+      (err) => !stale && setLotsError(err),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [detail]);
+  const blockReason = (to: ManifestStatus): string | null => {
+    if (!lots) return null;
+    if (to === 'PROCESSED') return lotBlockReason(lots);
+    return to === 'REJECTED' && lots.inputKg > 0 ? REJECT_BLOCK_REASON : null;
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -192,7 +219,9 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
                 <button
                   key={to}
                   onClick={() => openAction(to)}
-                  className={`px-4 py-2.5 rounded-xl font-bold text-sm border-2 transition-colors ${
+                  disabled={blockReason(to) !== null}
+                  aria-describedby={blockReason(to) ? `block-${to}` : undefined}
+                  className={`disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl font-bold text-sm border-2 transition-colors ${
                     pendingTo === to
                       ? 'bg-gray-900 text-white border-gray-900'
                       : DANGER.includes(to)
@@ -205,6 +234,21 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
               ))}
             </div>
           )}
+
+          {detail.allowedTransitions.map((to) => {
+            const reason = blockReason(to);
+            return (
+              reason && (
+                <p
+                  key={to}
+                  id={`block-${to}`}
+                  className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 break-keep"
+                >
+                  <b>{TRANSITION_LABEL[to]}:</b> {reason}
+                </p>
+              )
+            );
+          })}
 
           {pendingTo && (
             <form onSubmit={submitTransition} className="bg-gray-50 rounded-2xl p-4 space-y-3">
@@ -273,7 +317,11 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
 
           {detail.canWeigh && <WeighingForm version={detail.version} submitting={submitting} onSubmit={submitWeighing} />}
 
-          <ErrorNotice error={actionError} onReload={reload} />
+          <ErrorNotice
+            error={actionError}
+            onReload={reload}
+            describe={pendingTo === 'REJECTED' ? describeRejectError : undefined}
+          />
         </section>
       )}
       {!hasActions && actionError !== null && <ErrorNotice error={actionError} onReload={reload} />}
@@ -329,6 +377,14 @@ export function ManifestDetailView({ id, user }: ManifestDetailViewProps) {
           </p>
         )}
       </section>
+
+      {(lots || lotsError !== null) && (
+        <LotProgress
+          availability={lots}
+          processed={detail.status === 'PROCESSED'}
+          onOpenTrace={user.role === 'TRANSPORTER_STAFF' ? undefined : () => onOpenTrace(detail.id)}
+        />
+      )}
 
       {/* 이력 타임라인 */}
       <section className="bg-white rounded-3xl shadow-sm border border-gray-100 p-6">

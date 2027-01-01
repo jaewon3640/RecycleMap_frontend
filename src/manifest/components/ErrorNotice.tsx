@@ -53,6 +53,14 @@ export function describeError(err: unknown): ErrorView {
       needsReload: false,
     };
   }
+  if (code === 'LOT_INPUT_INCOMPLETE') {
+    return {
+      tone: 'warn',
+      title: '로트 투입이 끝나지 않았습니다',
+      message: '계근한 무게 전부가 마감된 로트에 들어가야 처리 완료로 바꿀 수 있습니다. 아래 로트 투입 현황을 확인하세요.',
+      needsReload: true,
+    };
+  }
   if (status === 400 || code === 'INVALID_INPUT') {
     return {
       tone: 'error',

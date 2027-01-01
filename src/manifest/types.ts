@@ -173,4 +173,5 @@ export type ManifestErrorCode =
   | 'ILLEGAL_TRANSITION'
   | 'CONCURRENT_MODIFICATION'
   | 'ALREADY_WEIGHED'
-  | 'ALREADY_DISPATCHED'; // W4 §4d-2: 계획 배차에 든 인계서를 직접 ASSIGNED로
+  | 'ALREADY_DISPATCHED' // W4 §4d-2: 계획 배차에 든 인계서를 직접 ASSIGNED로
+  | 'LOT_INPUT_INCOMPLETE'; // W8 §3c-5: 로트 투입이 끝나지 않은 인계서를 PROCESSED로
