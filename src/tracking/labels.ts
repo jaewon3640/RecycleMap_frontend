@@ -15,9 +15,7 @@ export function shiftDate(date: string, days: number): string {
 
 export function formatAgo(recordedAt: string, now: number): string {
   const sec = Math.max(0, Math.round((now - Date.parse(recordedAt)) / 1000));
-  if (sec < 60) return `${sec}초 전`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}분 전`;
-  return `${Math.floor(sec / 3600)}시간 전`;
+  return sec < 60 ? `${sec}초 전` : `${Math.floor(sec / 60)}분 전`;
 }
 
 export function formatClock(ms: number): string {

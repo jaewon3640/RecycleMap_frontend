@@ -15,7 +15,7 @@ import { createEmpty, extend, isEmpty } from 'ol/extent';
 import districtsGeo from '../../data/districts.json';
 import type { DispatchProcessor, LatLng } from '../types';
 
-// 배차 보드의 Dispatch를 그대로 넣을 수 있다. 관제 응답(W7 control)에는 처리시설이 없어 null을 넣는다
+// 배차 보드의 Dispatch를 그대로 넣을 수 있다. 처리시설을 모르면 null이고, 선은 마지막 정지점에서 끝난다
 export interface RouteShape {
   id: number;
   vehicle: { plate: string };

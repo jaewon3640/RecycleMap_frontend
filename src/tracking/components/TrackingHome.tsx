@@ -39,7 +39,7 @@ export function TrackingHome({ selection, onSelectionChange, onOpenManifest }: T
     [onSelectionChange],
   );
 
-  // 차량 색(배차 보드와 같은 순서), 차고 위치, 과거 궤적의 차량 선택에 쓴다
+  // 차량 색(배차 보드와 같은 순서)과 과거 궤적의 차량 선택에 쓴다
   const [vehicles, setVehicles] = useState<Vehicle[] | null>(null);
   const [vehiclesError, setVehiclesError] = useState<unknown>(null);
   const loadVehicles = useCallback(() => {

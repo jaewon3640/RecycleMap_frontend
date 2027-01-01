@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MapPinOff, RefreshCw, X } from 'lucide-react';
-import { listDispatches } from '../../dispatch/dispatchApi';
 import { RouteMap, type RouteLine, type TrackLine, type VehicleMarker } from '../../dispatch/components/RouteMap';
 import { DISPATCH_STATUS_LABEL, DISPATCH_STATUS_STYLE, formatTime, routeColor } from '../../dispatch/labels';
-import type { DispatchProcessor, LatLng } from '../../dispatch/types';
+import type { LatLng } from '../../dispatch/types';
 import { Badge, LINK, Stat } from '../../discrepancy/components/shared';
 import { ErrorNotice } from '../../manifest/components/ErrorNotice';
 import { StatusBadge } from '../../manifest/components/StatusBadge';
 import { STATUS_COLOR, STATUS_LABEL } from '../../manifest/labels';
 import { USE_MOCK } from '../../manifest/manifestApi';
-import { MANIFEST_STATUSES, type ManifestStatus } from '../../manifest/types';
+import { MANIFEST_STATUSES } from '../../manifest/types';
 import { Card, FIELD, Field, MOCK_TOOL, SECONDARY, Spinner } from '../../settlement/components/shared';
 import {
   POLL_MS,
@@ -22,16 +21,16 @@ import {
   todayKst,
 } from '../labels';
 import { trackingMock } from '../mock/trackingMock';
-import { getControl, getTrack, listPositions } from '../trackingApi';
-import type { ControlDispatch, ControlStop, TrackPoint, VehiclePosition } from '../types';
+import { getControl, getTrack, listPlannedRoutes, listPositions } from '../trackingApi';
+import type { ControlDispatch, Place, PlannedDispatch, TrackPoint, VehiclePosition } from '../types';
 import { usePolling, type PollTask } from '../usePolling';
 import type { ScreenProps } from './TrackingHome';
 
 const STALE_COLOR = '#9ca3af';
 
-// 위치추적이 꺼지면 control 대신 GET /api/dispatches로 채운다(§3b-8). 그 응답에는 인계서 상태가 없다.
-type ViewStop = Omit<ControlStop, 'manifestStatus'> & { manifestStatus: ManifestStatus | null };
-type ViewDispatch = Omit<ControlDispatch, 'stops'> & { stops: ViewStop[]; processor: DispatchProcessor | null };
+// 위치추적이 꺼지면 control 대신 배차 API로 채운다(§3b-8). 그때 정지점의 manifestStatus는 null이다.
+type ViewDispatch = ControlDispatch | PlannedDispatch;
+type ViewStop = ViewDispatch['stops'][number];
 
 interface Snapshot {
   date: string;
@@ -42,6 +41,11 @@ interface Snapshot {
 }
 
 const EMPTY: Snapshot = { date: '', enabled: true, dispatches: [], positions: [], receivedAt: 0 };
+
+// 좌표가 없는 차고·처리시설은 그리지 않는다. 선은 남은 점끼리만 잇는다(§3c-1)
+function located<T extends Place>(place: T | null): (T & LatLng) | null {
+  return place && place.lat !== null && place.lng !== null ? (place as T & LatLng) : null;
+}
 
 // 같은 자리의 정지점은 지도에서 한 점으로 겹친다. 하나라도 남았으면 남은 쪽의 색을 보여 준다.
 function stopColor(stops: ViewStop[], stop: ViewStop): string | undefined {
@@ -82,22 +86,9 @@ export function ControlScreen({
       const failed = [control, positions].flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
       if (failed.some(isTrackingDisabled)) {
         try {
-          const dispatches = await listDispatches({ date });
+          const dispatches = await listPlannedRoutes(date);
           if (signal.aborted) return false;
-          setSnapshot({
-            date,
-            enabled: false,
-            positions: [],
-            receivedAt: Date.now(),
-            dispatches: dispatches.map((d) => ({
-              dispatchId: d.id,
-              vehicleId: d.vehicle.id,
-              plate: d.vehicle.plate,
-              status: d.status,
-              stops: d.stops.map((s) => ({ ...s, manifestStatus: null })),
-              processor: d.processor,
-            })),
-          });
+          setSnapshot({ date, enabled: false, positions: [], receivedAt: Date.now(), dispatches });
           setError(null);
         } catch (err) {
           if (signal.aborted) return false;
@@ -113,10 +104,7 @@ export function ControlScreen({
         if (failed.length === 2) return prev?.date === date ? prev : last;
         return {
           ...last,
-          dispatches:
-            control.status === 'fulfilled'
-              ? control.value.dispatches.map((d) => ({ ...d, processor: null }))
-              : last.dispatches,
+          dispatches: control.status === 'fulfilled' ? control.value.dispatches : last.dispatches,
           positions: positions.status === 'fulfilled' ? positions.value : last.positions,
           receivedAt: failed.length === 0 ? Date.now() : last.receivedAt,
         };
@@ -175,12 +163,12 @@ export function ControlScreen({
             id: d.dispatchId,
             vehicle: { plate: d.plate },
             stops: d.stops.map((s) => ({ lat: s.lat, lng: s.lng, seq: s.seq, color: stopColor(d.stops, s) })),
-            processor: d.processor,
+            processor: located(d.processor),
           },
-          depot: vehicles?.find((v) => v.id === d.vehicleId)?.depot ?? null,
+          depot: located(d.depot),
           color: routeColor(d.vehicleId, vehicleIds),
         })),
-    [dispatches, vehicles, vehicleIds],
+    [dispatches, vehicleIds],
   );
 
   const markers: VehicleMarker[] = useMemo(
@@ -274,7 +262,7 @@ export function ControlScreen({
               vehicles={markers}
               track={trackLine}
               onVehicleClick={select}
-              fitKey={`${view.date}-${view.enabled}`} // 꺼지면 처리시설까지 그리므로 다시 맞춘다
+              fitKey={view.date}
               className="h-[420px] lg:h-[600px]"
             />
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600">
@@ -331,7 +319,7 @@ export function ControlScreen({
                     )}
                   </Stat>
                   {enabled && selectedDispatch && (
-                    <Stat label="다음 정지점 ETA">
+                    <Stat label="다음 정지점 계획 도착">
                       {nextStop ? `${nextStop.seq}번 · ${formatTime(nextStop.eta)}` : '남은 정지점 없음'}
                     </Stat>
                   )}
@@ -341,16 +329,20 @@ export function ControlScreen({
                     {selectedDispatch.stops.map((s) => (
                       <li key={s.manifestId} className="py-1.5 flex items-center gap-2">
                         <span className="w-5 text-gray-500 tabular-nums">{s.seq}</span>
-                        <button onClick={() => onOpenManifest(s.manifestId)} className={LINK}>
-                          인계서 #{s.manifestId}
-                        </button>
+                        {USE_MOCK && trackingMock.ownsManifest(s.manifestId) ? (
+                          <span>인계서 #{s.manifestId}</span> // 관제 목에만 있는 번호라 열 상세가 없다
+                        ) : (
+                          <button onClick={() => onOpenManifest(s.manifestId)} className={LINK}>
+                            인계서 #{s.manifestId}
+                          </button>
+                        )}
                         <span className="text-gray-500 tabular-nums">{formatTime(s.eta)}</span>
                         <span className="ml-auto">{s.manifestStatus && <StatusBadge status={s.manifestStatus} />}</span>
                       </li>
                     ))}
                   </ol>
                 )}
-                {selectedDispatch && <p className="text-xs text-gray-500">시각은 배차 계획의 도착 예정입니다.</p>}
+                {selectedDispatch && <p className="text-xs text-gray-500">시각은 배차 계획의 도착 시각(계획 도착)입니다.</p>}
                 {enabled && isToday && (
                   <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
                     <input type="checkbox" checked={showTrack} onChange={(e) => setShowTrack(e.target.checked)} />

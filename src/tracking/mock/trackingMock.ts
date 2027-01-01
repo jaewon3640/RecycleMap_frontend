@@ -1,6 +1,6 @@
 // 위치추적·관제 API 목(mock) 서버. VITE_USE_MOCK=true 일 때만 trackingApi.ts가 쓴다.
-// 배차·인계서는 W3·W4 목의 저장소를 같이 쓴다. 관제 화면을 처음 열 때 오늘 배차가 없는 차량에
-// 확정 배차와 인계서를 만들어 넣으므로, 그 뒤에는 배차 보드와 인계서 목록에도 같은 건이 보인다.
+// 오늘 배차와 인계서 상태는 이 목의 저장소에만 둔다. 배차 보드·인계서·계근 목은 읽기만 하고 쓰지 않으므로
+// 관제 화면을 열어도 그 화면들은 그대로다. 오늘이 아닌 날짜는 배차 목의 배차를 그대로 보여 준다.
 //   차량 5·7·8: 움직임 / 6: 45초 전에 신호가 끊김(stale) / 9: 배차 없이 차고에 서 있음
 // 위치는 실제 시각으로 계산한다(정지점 사이 직선, 일정한 속도).
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
@@ -11,7 +11,15 @@ import { MOCK_TRACKING_STORAGE_KEY, mockManifestStore } from '../../manifest/moc
 import { loadManifestUser } from '../../manifest/session';
 import type { ManifestErrorCode, ManifestUser } from '../../manifest/types';
 import { shiftDate, todayKst } from '../labels';
-import type { ControlResponse, TrackingErrorCode, TrackPoint, TrackResponse, VehiclePosition } from '../types';
+import type {
+  ControlDispatch,
+  ControlResponse,
+  PlannedDispatch,
+  TrackingErrorCode,
+  TrackPoint,
+  TrackResponse,
+  VehiclePosition,
+} from '../types';
 
 const LATENCY_MS = 250;
 const STALE_SECONDS = 30;
@@ -27,6 +35,9 @@ const TODAY: Array<[number, number, number[], number]> = [
   [7, 30, [26, 14, 22], 1],
   [8, 31, [19, 27], 2],
 ];
+// 배차·인계서 목의 번호(900대, 100대부터)와 겹치지 않는 번호
+const FIRST_DISPATCH_ID = 7001;
+const FIRST_MANIFEST_ID = 70001;
 const SPEED_KMH: Record<number, number> = { 5: 42, 6: 35, 7: 48, 8: 55, 9: 0 };
 
 interface Run {
@@ -40,6 +51,7 @@ interface TrackingDb {
   disabled: boolean;
   day: string;
   t0: number;
+  dispatches: ControlDispatch[]; // 오늘 배차
   runs: Run[];
 }
 
@@ -52,7 +64,7 @@ function loadDb(): TrackingDb {
       /* 손상되면 새로 */
     }
   }
-  return { disabled: false, day: '', t0: 0, runs: [] };
+  return { disabled: false, day: '', t0: 0, dispatches: [], runs: [] };
 }
 
 function saveDb(db: TrackingDb): void {
@@ -121,6 +133,8 @@ function along(path: LatLng[], at: number[], m: number): LatLng & { heading: num
 const pathOf = (d: Dispatch, depot: LatLng): LatLng[] =>
   [depot, ...d.stops, d.processor].map(({ lat, lng }) => ({ lat, lng }));
 
+const vehicleOf = (id: number) => mockDispatchStore.vehicles.find((v) => v.id === id)!;
+
 // 출발 시각부터 stepMs마다 한 점
 function trackAlong(path: LatLng[], kmh: number, departMs: number, untilMs: number, fromMs: number): TrackPoint[] {
   const at = cumulative(path);
@@ -138,32 +152,42 @@ function trackAlong(path: LatLng[], kmh: number, departMs: number, untilMs: numb
 function ensureToday(db: TrackingDb): void {
   const today = todayKst();
   if (db.day === today) return;
-  const existing = new Set(mockDispatchStore.ofDate(today).map((d) => d.vehicle.id));
-  for (const [vehicleId, processorId, emitterIds, picked] of TODAY) {
-    if (existing.has(vehicleId)) continue; // 배차 보드에서 이미 짠 차량은 그 배차를 따른다
-    const transporterId = mockDispatchStore.vehicles.find((v) => v.id === vehicleId)!.transporterId;
-    const stopIds = mockManifestStore.addCarried(
-      emitterIds.map((emitterId, i) => ({ emitterId, processorId, transporterId, pickedUp: i < picked })),
-    );
-    mockDispatchStore.addConfirmed(today, vehicleId, processorId, stopIds);
-  }
-  const statusOf = new Map(mockManifestStore.load().manifests.map((m) => [m.id, m.status]));
   db.day = today;
   db.t0 = Date.now();
-  db.runs = mockDispatchStore
-    .ofDate(today)
-    .filter((d) => d.status === 'CONFIRMED' && d.stops.length > 0)
-    .map((d) => {
-      const path = pathOf(d, mockDispatchStore.vehicles.find((v) => v.id === d.vehicle.id)!.depot);
-      const at = cumulative(path);
-      const picked = d.stops.filter((s) => statusOf.get(s.manifestId) !== 'ASSIGNED').length;
-      return {
-        vehicleId: d.vehicle.id,
-        path,
-        stops: d.stops.map((s, i) => ({ manifestId: s.manifestId, at: at[i + 1] })),
-        start: at[picked] + (at[picked + 1] - at[picked]) * 0.3,
-      };
+  db.dispatches = [];
+  db.runs = [];
+  let manifestId = FIRST_MANIFEST_ID;
+  TODAY.forEach(([vehicleId, processorId, emitterIds, picked], k) => {
+    const v = vehicleOf(vehicleId);
+    const points = emitterIds.map(mockDispatchStore.locationOf);
+    const end = mockDispatchStore.locationOf(processorId);
+    const path = [v.depot, ...points, end];
+    const at = cumulative(path);
+    // 계획 도착: 09:00 출발, 도로계수 1.3, 평균 30km/h, 상차 15분(배차 목과 같은 가정)
+    const eta = (i: number) => kstMs(today, 9) + Math.round((at[i + 1] * 1.3) / (30_000 / 60) + i * 15) * 60_000;
+    const stops = points.map((p, i) => ({
+      seq: i + 1,
+      manifestId: manifestId++,
+      ...p,
+      eta: toOffsetIso(new Date(eta(i))),
+      manifestStatus: i < picked ? ('IN_TRANSIT' as const) : ('ASSIGNED' as const),
+    }));
+    db.dispatches.push({
+      dispatchId: FIRST_DISPATCH_ID + k,
+      vehicleId,
+      plate: v.plate,
+      status: 'CONFIRMED',
+      depot: v.depot,
+      stops,
+      processor: { ...mockManifestStore.companyIdName(processorId), ...end },
     });
+    db.runs.push({
+      vehicleId,
+      path,
+      stops: stops.map((s, i) => ({ manifestId: s.manifestId, at: at[i + 1] })),
+      start: at[picked] + (at[picked + 1] - at[picked]) * 0.3,
+    });
+  });
   saveDb(db);
 }
 
@@ -175,11 +199,42 @@ const metersAt = (db: TrackingDb, run: Run, t: number): number =>
 
 // 정지점을 지나면 그 인계서를 "운반 중"으로 바꾼다 → control의 정지점 색과 다음 정지점이 따라 바뀐다
 function pickUpPassed(db: TrackingDb): void {
-  const passed = db.runs.flatMap((run) => {
-    const m = metersAt(db, run, lastReportMs(db, run.vehicleId));
-    return run.stops.filter((s) => s.at <= m).map((s) => s.manifestId);
-  });
-  mockManifestStore.pickUp(passed);
+  const passed = new Set(
+    db.runs.flatMap((run) => {
+      const m = metersAt(db, run, lastReportMs(db, run.vehicleId));
+      return run.stops.filter((s) => s.at <= m).map((s) => s.manifestId);
+    }),
+  );
+  const arrived = db.dispatches.flatMap((d) => d.stops).filter((s) => s.manifestStatus === 'ASSIGNED' && passed.has(s.manifestId));
+  if (arrived.length === 0) return;
+  arrived.forEach((s) => (s.manifestStatus = 'IN_TRANSIT'));
+  saveDb(db);
+}
+
+// 그날 배차. 오늘은 이 목의 것, 다른 날은 배차 목의 것
+function dispatchesOf(db: TrackingDb, user: ManifestUser, date: string): ControlDispatch[] {
+  const mine = (d: { vehicleId: number }) => canSee(user, vehicleOf(d.vehicleId).transporterId);
+  if (date === todayKst()) return db.dispatches.filter(mine);
+  const status = new Map(mockManifestStore.load().manifests.map((m) => [m.id, m.status]));
+  return mockDispatchStore
+    .ofDate(date)
+    .map((d) => ({
+      dispatchId: d.id,
+      vehicleId: d.vehicle.id,
+      plate: d.vehicle.plate,
+      status: d.status,
+      depot: vehicleOf(d.vehicle.id).depot,
+      stops: d.stops.map(({ seq, manifestId, lat, lng, eta }) => ({
+        seq,
+        manifestId,
+        lat,
+        lng,
+        eta,
+        manifestStatus: status.get(manifestId)!,
+      })),
+      processor: d.processor,
+    }))
+    .filter(mine);
 }
 
 // 검사 순서(§3b-8): 401 → 503 → 그 밖
@@ -187,7 +242,7 @@ function enter(): { db: TrackingDb; user: ManifestUser } {
   const user = loadManifestUser();
   if (!user) fail(401, 'UNAUTHORIZED', '로그인이 필요합니다.');
   const db = loadDb();
-  ensureToday(db); // 꺼져 있어도 GET /api/dispatches로 그릴 오늘 배차는 있어야 한다
+  ensureToday(db);
   if (db.disabled) fail(503, 'TRACKING_DISABLED', '위치추적이 꺼져 있습니다.');
   pickUpPassed(db);
   return { db, user };
@@ -219,7 +274,6 @@ export const trackingMock = {
     return delay(() => {
       const { db, user } = enter();
       requireRole(user);
-      const confirmed = mockDispatchStore.ofDate(todayKst()).filter((d) => d.status === 'CONFIRMED');
       return visibleVehicles(user).flatMap((v): VehiclePosition[] => {
         const run = db.runs.find((r) => r.vehicleId === v.id);
         // 배차 없는 차량은 9번만 차고에서 위치를 보낸다. 나머지는 위치가 없어 목록에서 빠진다(§3b-7)
@@ -228,7 +282,7 @@ export const trackingMock = {
         const base = { vehicleId: v.id, plate: v.plate, transporterId: v.transporterId };
         const recorded = {
           recordedAt: toOffsetIso(new Date(t)),
-          dispatchId: confirmed.find((d) => d.vehicle.id === v.id)?.id ?? null,
+          dispatchId: db.dispatches.find((d) => d.vehicleId === v.id)?.dispatchId ?? null,
           stale: Date.now() - t > STALE_SECONDS * 1000,
         };
         if (!run) return [{ ...base, ...v.depot, speedKmh: 0, heading: null, ...recorded }];
@@ -242,30 +296,25 @@ export const trackingMock = {
 
   control(date: string): Promise<ControlResponse> {
     return delay(() => {
-      const { user } = enter();
+      const { db, user } = enter();
       requireRole(user);
       requireDate(date);
-      const status = new Map(mockManifestStore.load().manifests.map((m) => [m.id, m.status]));
-      return {
-        date,
-        dispatches: mockDispatchStore
-          .ofDate(date)
-          .filter((d) => canSee(user, d.vehicle.transporter.id))
-          .map((d) => ({
-            dispatchId: d.id,
-            vehicleId: d.vehicle.id,
-            plate: d.vehicle.plate,
-            status: d.status,
-            stops: d.stops.map(({ seq, manifestId, lat, lng, eta }) => ({
-              seq,
-              manifestId,
-              lat,
-              lng,
-              eta,
-              manifestStatus: status.get(manifestId)!,
-            })),
-          })),
-      };
+      return { date, dispatches: dispatchesOf(db, user, date) };
+    });
+  },
+
+  // 꺼졌을 때의 GET /api/dispatches?date=. 위치추적 API가 아니라서 503을 내지 않고, 인계서 상태도 없다
+  plannedRoutes(date: string): Promise<PlannedDispatch[]> {
+    return delay(() => {
+      const user = loadManifestUser();
+      if (!user) fail(401, 'UNAUTHORIZED', '로그인이 필요합니다.');
+      requireRole(user);
+      const db = loadDb();
+      ensureToday(db);
+      return dispatchesOf(db, user, date).map((d) => ({
+        ...d,
+        stops: d.stops.map((s) => ({ ...s, manifestStatus: null })),
+      }));
     });
   },
 
@@ -316,6 +365,7 @@ export const trackingMock = {
   },
 
   // ── 화면 확인용 도구 (실제 API 아님) ──
+  ownsManifest: (id: number): boolean => id >= FIRST_MANIFEST_ID,
   isDisabled: (): boolean => loadDb().disabled,
   setDisabled(disabled: boolean): void {
     saveDb({ ...loadDb(), disabled });
